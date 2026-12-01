@@ -288,3 +288,87 @@ describe('GET /api/data/monte-carlo/compare', () => {
     });
   });
 });
+
+// Budget Templates' apply route is admin-only, so this needs a session
+// role injected ahead of routes.js -- the other describe blocks above
+// never exercise an admin route and so never needed one. Its own
+// freshApp variant stubs refreshBudget/applyCategoryTemplate/
+// getBudgetTemplates instead of the FIRE/Monte Carlo methods above.
+function installFakeActualServiceForApply({ applyCategoryTemplate, getBudgetTemplates } = {}) {
+  const calls = {};
+  const resolved = require.resolve('../src/actualService');
+  const fake = {
+    refreshBudget: async () => {},
+    applyCategoryTemplate: async (categoryId) => {
+      calls.applyCategoryTemplate = categoryId;
+      if (applyCategoryTemplate) await applyCategoryTemplate(categoryId);
+    },
+    getBudgetTemplates: async () => (getBudgetTemplates ? getBudgetTemplates() : { month: '2026-12', rows: [] })
+  };
+  require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports: fake };
+  return calls;
+}
+
+function freshAppWithRole(config, role, fakeOverrides) {
+  installFakeConfig(config);
+  const calls = installFakeActualServiceForApply(fakeOverrides);
+  delete require.cache[require.resolve('../src/routes')];
+  const routes = require('../src/routes');
+  const app = express();
+  app.use(express.json());
+  app.use((req, res, next) => { req.sessionRole = role; next(); });
+  app.use(routes);
+  return { app, calls };
+}
+
+describe('POST /api/data/budget-templates/apply', () => {
+  test('403s for a non-admin session', async () => {
+    const { app } = freshAppWithRole(BASE_CONFIG, 'viewer');
+    await withServer(app, async (base) => {
+      const res = await fetch(`${base}/api/data/budget-templates/apply`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ categoryId: 'cat1' })
+      });
+      assert.equal(res.status, 403);
+    });
+  });
+
+  test('400s when categoryId is missing', async () => {
+    const { app } = freshAppWithRole(BASE_CONFIG, 'admin');
+    await withServer(app, async (base) => {
+      const res = await fetch(`${base}/api/data/budget-templates/apply`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({})
+      });
+      assert.equal(res.status, 400);
+    });
+  });
+
+  test('applies the template and returns the refreshed rows for an admin session', async () => {
+    const { app, calls } = freshAppWithRole(BASE_CONFIG, 'admin', {
+      getBudgetTemplates: () => ({ month: '2026-12', rows: [{ categoryId: 'cat1', computable: true }] })
+    });
+    await withServer(app, async (base) => {
+      const res = await fetch(`${base}/api/data/budget-templates/apply`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ categoryId: 'cat1' })
+      });
+      const data = await res.json();
+      assert.equal(res.status, 200);
+      assert.equal(data.ok, true);
+      assert.equal(data.rows[0].categoryId, 'cat1');
+      assert.equal(calls.applyCategoryTemplate, 'cat1');
+    });
+  });
+
+  test('passes Actual\'s own error message through to the client', async () => {
+    const { app } = freshAppWithRole(BASE_CONFIG, 'admin', {
+      applyCategoryTemplate: async () => { throw new Error('budget-apply-category-template: schedule not found'); }
+    });
+    await withServer(app, async (base) => {
+      const res = await fetch(`${base}/api/data/budget-templates/apply`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ categoryId: 'cat1' })
+      });
+      const data = await res.json();
+      assert.equal(res.status, 500);
+      assert.match(data.error, /schedule not found/);
+    });
+  });
+});

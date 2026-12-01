@@ -803,6 +803,32 @@ router.post('/api/data/budget-templates', requireAdmin, async (req, res) => {
   }
 });
 
+// Triggers Actual's own "Apply Template" action for one category --
+// mutates the real budget (sets that category's budgeted amount for the
+// current month to whatever its template computes to), so this is admin-
+// only like the save route above. Unlike save, a failure here can be a
+// genuinely actionable message from Actual's own engine (e.g. a schedule
+// name it can't find), so that message is passed through to the client
+// instead of a generic one.
+router.post('/api/data/budget-templates/apply', requireAdmin, async (req, res) => {
+  const config = requireActualConfigured(req, res);
+  if (!config) return;
+  const { categoryId } = req.body || {};
+  if (!categoryId) {
+    res.status(400).json({ error: 'categoryId is required.' });
+    return;
+  }
+  try {
+    await actualService.refreshBudget(config);
+    await actualService.applyCategoryTemplate(categoryId);
+    const data = await actualService.getBudgetTemplates();
+    res.json({ ok: true, ...data });
+  } catch (err) {
+    logger.warn('Budget Templates apply failed: ' + err.message);
+    res.status(500).json({ error: err.message || 'Failed to apply the template.' });
+  }
+});
+
 router.get('/api/data/wrapped', async (req, res) => {
   const config = requireActualConfigured(req, res);
   if (!config) return;
