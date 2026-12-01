@@ -36,7 +36,11 @@ function installFakeApi(notesByCategory) {
   return () => lastUpdate;
 }
 
-function installFullFakeApi({ categories, notesByCategory, budgetMonth, monthlySpendCentsByCategory = {} }) {
+function installFullFakeApi({
+  categories, notesByCategory, budgetMonth, monthlySpendCentsByCategory = {},
+  getCategoryTemplateAmount, applyCategoryTemplate
+}) {
+  const applyCategoryTemplateCalls = [];
   const fakeApi = {
     getCategories: async () => categories,
     getCategoryGroups: async () => [{ id: 'g1', name: 'Group', categories }],
@@ -45,7 +49,9 @@ function installFullFakeApi({ categories, notesByCategory, budgetMonth, monthlyS
     getBudgetMonth: async () => ({
       totalIncome: 0, totalSpent: 0,
       categoryGroups: [{ id: 'g1', name: 'Group', is_income: false, hidden: false, categories: budgetMonth.categories }]
-    })
+    }),
+    getCategoryTemplateAmount: getCategoryTemplateAmount || (async () => { throw new Error('getCategoryTemplateAmount not stubbed'); }),
+    applyCategoryTemplate: applyCategoryTemplate || (async (month, categoryId) => { applyCategoryTemplateCalls.push({ month, categoryId }); })
   };
   const chain = {
     options: () => chain, filter: () => chain, groupBy: () => chain, select: () => chain, limit: () => chain, offset: () => chain, calculate: () => chain
@@ -61,6 +67,7 @@ function installFullFakeApi({ categories, notesByCategory, budgetMonth, monthlyS
     id: '@actual-app/api', filename: '@actual-app/api', loaded: true,
     exports: Object.assign(fakeApi, { q: () => chain, runQuery })
   };
+  return () => applyCategoryTemplateCalls;
 }
 
 describe('setCategoryTemplate', () => {
@@ -148,5 +155,94 @@ describe('getBudgetTemplates', () => {
 
     const { rows } = await actualService.getBudgetTemplates();
     assert.equal(rows[0].type, null);
+  });
+
+  test('a type with no local basis (schedule) gets its computed amount from Actual\'s own engine', async () => {
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const categories = [{ id: 'cat1', name: 'Rent', is_income: false, hidden: false }];
+    installFullFakeApi({
+      categories,
+      notesByCategory: { cat1: '#template schedule Rent' },
+      budgetMonth: { month: currentMonth, categories: [{ id: 'cat1', name: 'Rent', budgeted: 150000, spent: 0, balance: 0 }] },
+      getCategoryTemplateAmount: async (month, categoryId) => {
+        assert.equal(month, currentMonth);
+        assert.equal(categoryId, 'cat1');
+        return 150000;
+      }
+    });
+    delete require.cache[require.resolve('../src/actualClient')];
+    delete require.cache[require.resolve('../src/actualService')];
+    const actualService = require('../src/actualService');
+
+    const { rows } = await actualService.getBudgetTemplates();
+    assert.equal(rows[0].type, 'schedule');
+    assert.equal(rows[0].computable, true);
+    assert.equal(rows[0].computedAmount, 1500);
+    assert.equal(rows[0].computedSource, 'actual');
+  });
+
+  test('a failure getting Actual\'s computed amount for one category leaves it computable:false, not an error for the whole page', async () => {
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const categories = [
+      { id: 'cat1', name: 'Rent', is_income: false, hidden: false },
+      { id: 'cat2', name: 'Groceries', is_income: false, hidden: false }
+    ];
+    installFullFakeApi({
+      categories,
+      notesByCategory: { cat1: '#template schedule Deleted Schedule', cat2: '#template 400' },
+      budgetMonth: {
+        month: currentMonth,
+        categories: [
+          { id: 'cat1', name: 'Rent', budgeted: 0, spent: 0, balance: 0 },
+          { id: 'cat2', name: 'Groceries', budgeted: 40000, spent: 0, balance: 0 }
+        ]
+      },
+      getCategoryTemplateAmount: async () => { throw new Error('schedule not found'); }
+    });
+    delete require.cache[require.resolve('../src/actualClient')];
+    delete require.cache[require.resolve('../src/actualService')];
+    const actualService = require('../src/actualService');
+
+    const { rows } = await actualService.getBudgetTemplates();
+    const rent = rows.find(r => r.categoryId === 'cat1');
+    const groceries = rows.find(r => r.categoryId === 'cat2');
+    assert.equal(rent.computable, false);
+    assert.equal(rent.computedAmount, null);
+    assert.equal(rent.computedSource, null);
+    assert.equal(groceries.computable, true);
+    assert.equal(groceries.computedSource, 'local');
+  });
+});
+
+describe('applyCategoryTemplate', () => {
+  test('calls api.applyCategoryTemplate with the current month and category id', async () => {
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const categories = [{ id: 'cat1', name: 'Rent', is_income: false, hidden: false }];
+    const getApplyCalls = installFullFakeApi({
+      categories,
+      notesByCategory: { cat1: '#template schedule Rent' },
+      budgetMonth: { month: currentMonth, categories: [{ id: 'cat1', name: 'Rent', budgeted: 0, spent: 0, balance: 0 }] }
+    });
+    delete require.cache[require.resolve('../src/actualClient')];
+    delete require.cache[require.resolve('../src/actualService')];
+    const actualService = require('../src/actualService');
+
+    await actualService.applyCategoryTemplate('cat1');
+    assert.deepEqual(getApplyCalls(), [{ month: currentMonth, categoryId: 'cat1' }]);
+  });
+
+  test('propagates an error from Actual\'s own template engine', async () => {
+    const categories = [{ id: 'cat1', name: 'Rent', is_income: false, hidden: false }];
+    installFullFakeApi({
+      categories,
+      notesByCategory: { cat1: '#template schedule Deleted Schedule' },
+      budgetMonth: { month: new Date().toISOString().slice(0, 7), categories: [{ id: 'cat1', name: 'Rent', budgeted: 0, spent: 0, balance: 0 }] },
+      applyCategoryTemplate: async () => { throw new Error('budget-apply-category-template: schedule not found'); }
+    });
+    delete require.cache[require.resolve('../src/actualClient')];
+    delete require.cache[require.resolve('../src/actualService')];
+    const actualService = require('../src/actualService');
+
+    await assert.rejects(() => actualService.applyCategoryTemplate('cat1'), /schedule not found/);
   });
 });

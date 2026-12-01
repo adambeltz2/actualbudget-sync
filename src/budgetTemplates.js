@@ -3,15 +3,22 @@
 //
 // Actual's Goal Templates feature (node_modules/@actual-app/core/src/server/
 // budget/goal-template.pegjs) is a small directive language written into a
-// category's note. Writing a line here (via api.updateNote, wired in
-// actualService.js) only *defines* the rule -- actually computing and
-// budgeting it still requires Actual's own "Apply Template" action, which
-// isn't exposed by @actual-app/api. So this module can build the exact
-// syntax the grammar expects (buildSyntax), read an existing note back into
-// a rule (parseTemplateNote), and estimate what a rule would compute to
-// from data this app already has (computeTemplateAmount) -- but it can
-// never report a template as truly "applied" beyond comparing its estimate
-// to the category's current budgeted amount.
+// category's note. This module builds the exact syntax the grammar expects
+// (buildSyntax), reads an existing note back into a rule (parseTemplateNote),
+// and estimates what a rule would compute to from data this app already has
+// (computeTemplateAmount) -- a local heuristic that can't cover every
+// directive type (Schedule/Periodic/Spend/Remainder need data this app
+// doesn't fetch directly: scheduled-transaction amounts, carryover already
+// saved toward a target).
+//
+// Writing a line here (via api.updateNote, wired in actualService.js) only
+// *defines* the rule. Actually computing and budgeting it is Actual's own
+// "Apply Template" action -- as of Actual Budget 26.12.0, that's exposed
+// over the sync API too (api.applyCategoryTemplate/getCategoryTemplateAmount,
+// wired in actualService.js's getBudgetTemplates/applyCategoryTemplate),
+// which also covers the directive types this module's own estimate can't.
+// On an older server those two calls aren't available, so this module's
+// local estimate (or nothing, for the four types above) is all there is.
 //
 // buildSyntax is grammar-verified: every directive type below was tested
 // against the real pegjs parser's output during this feature's design.

@@ -106,6 +106,14 @@
     }
     .edit-btn:hover { background: var(--border); color: var(--text); }
     .edit-btn[disabled] { opacity: 0.4; cursor: not-allowed; }
+    .apply-btn {
+      display: block; margin: 5px 0 0 auto; border: none; cursor: pointer;
+      font-size: 10.5px; font-weight: 700; padding: 3px 9px; border-radius: 6px;
+      background: var(--accent-soft); color: var(--accent-dark);
+    }
+    .apply-btn:hover { background: var(--accent); color: #06231F; }
+    .apply-btn[disabled] { opacity: 0.5; cursor: wait; }
+    .computed-source { font-size: 9px; color: var(--text-muted); margin-left: 3px; font-weight: 600; }
 
     @media (max-width: 680px) {
       .row { grid-template-columns: 1fr auto; gap: 6px 10px; }
@@ -180,7 +188,7 @@
 
     <div id="templatesBody" hidden>
       <div class="warn-banner">⚠ <strong>Goal Templates is an experimental Actual Budget feature</strong> (per <a href="https://actualbudget.org/docs/experimental/goal-templates" target="_blank" rel="noopener">Actual's own documentation</a>) — its syntax and behavior can change between Actual versions without notice. This app writes directly to your category notes; neither this app nor its author is responsible for any data loss that results. <strong>Back up your Actual Budget file before using this page</strong> (Actual's own Settings → Export, or your usual `./data` backup).</div>
-      <p class="field-hint" style="margin-bottom:16px;">This page always loads the current state of your category notes directly from Actual — including any template you added or changed in Actual's own app — rather than whatever this app last cached. <strong>Avg Spend</strong> is each category's real trailing 12-month average spend — side by side with Computed and Budgeted, it's what tells you whether a template is still calibrated to how you actually spend or needs tweaking. Writing a template here only defines the rule in that category's note — Actual's own "Apply Template" action (not part of the API this app connects through) is still what turns it into a budgeted amount. Status shows <strong>Needs Apply</strong> until a category's current budget matches what the rule computes to. Saving replaces only the category's #template/#goal line — any other text already in that note is kept. Note: if a month's available "To Budget" funds can't cover every template in full, Actual's own apply engine scales every template down proportionally rather than funding some in full and skipping others — "Computed" here shows the template's own math in isolation and won't predict that clamp.</p>
+      <p class="field-hint" style="margin-bottom:16px;">This page always loads the current state of your category notes directly from Actual — including any template you added or changed in Actual's own app — rather than whatever this app last cached. <strong>Avg Spend</strong> is each category's real trailing 12-month average spend — side by side with Computed and Budgeted, it's what tells you whether a template is still calibrated to how you actually spend or needs tweaking. A <span class="computed-source">ACTUAL</span> tag next to a Computed amount means it came straight from Actual's own template engine rather than this app's own estimate — the only way to get a real number for Schedule/Periodic/Spend/Remainder templates, which this app can't estimate locally. Writing a template here only defines the rule in that category's note; a row showing <strong>Needs Apply</strong> gets an <strong>Apply</strong> button that triggers Actual's own "Apply Template" action directly (requires Actual Budget server 26.12.0 or newer) — or you can still apply it from Actual's own app instead. Saving replaces only the category's #template/#goal line — any other text already in that note is kept. Note: if a month's available "To Budget" funds can't cover every template in full, Actual's own apply engine scales every template down proportionally rather than funding some in full and skipping others — "Computed" here shows the template's own math in isolation and won't predict that clamp.</p>
 
       <div class="summary-strip">
         <div class="stat-tile"><div class="stat-label">Categories Shown</div><div class="stat-value" id="statTotal">0</div></div>
@@ -399,9 +407,14 @@
                     : `<span class="template-type gap">None set</span>`}
                 </div>
                 <div class="amt"><span class="amt-label">Avg Spend</span>${fmt(row.avgSpend)}</div>
-                <div class="amt"><span class="amt-label">Computed</span>${row.computable ? fmt(row.computedAmount) : '—'}</div>
+                <div class="amt"><span class="amt-label">Computed</span>${row.computable ? fmt(row.computedAmount) : '—'}${row.computedSource === 'actual' ? '<span class="computed-source" title="Computed by Actual\'s own template engine, not this app\'s estimate">ACTUAL</span>' : ''}</div>
                 <div class="amt"><span class="amt-label">Budgeted</span>${fmt(row.budgeted)}</div>
-                <div style="text-align:right;"><span class="pill ${s.pill}">${s.label}</span></div>
+                <div style="text-align:right;">
+                  <span class="pill ${s.pill}">${s.label}</span>
+                  ${(isAdmin && s.pill === 'needs-apply' && row.type && row.type !== 'unknown' && row.type !== 'goal')
+                    ? `<button class="apply-btn" data-cat="${escapeHtml(row.categoryId)}" data-name="${escapeHtml(row.name)}">Apply</button>`
+                    : ''}
+                </div>
                 <button class="edit-btn" data-cat="${escapeHtml(row.categoryId)}" aria-label="Edit template for ${escapeHtml(row.name)}" ${isAdmin ? '' : 'disabled'}>${row.type ? '✎' : '+'}</button>
               </div>`;
             }).join('')}
@@ -417,6 +430,35 @@
         if (btn.disabled) return;
         btn.addEventListener('click', () => openModal(btn.dataset.cat));
       });
+      container.querySelectorAll('.apply-btn').forEach(btn => {
+        btn.addEventListener('click', () => applyTemplate(btn));
+      });
+    }
+
+    // Triggers Actual's own "Apply Template" action for one category --
+    // mutates the real budget, so this asks for confirmation first, same
+    // as any other hard-to-reverse action in this app.
+    async function applyTemplate(btn) {
+      const categoryId = btn.dataset.cat;
+      const name = btn.dataset.name;
+      if (!window.confirm(`Apply this template to "${name}"? This sets its budgeted amount for the current month directly in Actual.`)) return;
+      btn.disabled = true;
+      btn.textContent = 'Applying…';
+      try {
+        const res = await fetch('/api/data/budget-templates/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ categoryId })
+        });
+        const data = await res.json();
+        if (!res.ok) { showError(data.error || 'Failed to apply the template.'); btn.disabled = false; btn.textContent = 'Apply'; return; }
+        hideError();
+        renderAll(data.rows);
+      } catch (e) {
+        showError('Could not reach the server.');
+        btn.disabled = false;
+        btn.textContent = 'Apply';
+      }
     }
 
     // --- Modal / builder ---

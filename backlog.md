@@ -690,6 +690,7 @@ Affected files: `src/budgetTemplates.js`, `src/actualService.js`, `src/routes.js
 
 ### [FEATURE] Budget Templates: fuller grammar / local-apply coverage
 Two intentionally-deferred gaps from the Budget Templates build: (1) `parseTemplateNote` only round-trips syntax this app's own builder can produce — a handful of the real pegjs grammar's forms (multiple stacked `#template-N` lines read together, every limit-clause variant) come back as `type: 'unknown'` rather than fully parsed; (2) Schedule/Periodic/Spend/Remainder rules show "Needs Apply" with no computed estimate at all, since estimating them would need data this app doesn't fetch (a category's linked scheduled-transaction amount, how much of a Spend target's carryover is already saved, every other Remainder category's own weight to split "the rest of To Budget" correctly). Logged rather than built now — the common directive types (Simple/Average/Copy/Percentage/By Date) cover the page's actual payoff.
+**Gap (2) resolved below (Actual 26.12.0+)** — see "Budget Templates: apply directly, real estimates for every type — DONE". Gap (1) (the grammar forms this app's own builder never produces) remains open; still logged if revisited.
 Affected files (if revisited): `src/budgetTemplates.js`, `src/actualService.js`, `test/budgetTemplates.test.js`
 
 ### [BUG] Budget Templates never read back a note it had just written — DONE
@@ -785,3 +786,15 @@ Reviewed Actual's real 26.12.0 source (cloned `actualbudget/actual` at the `v26.
 - **`api.getNote`/`api.updateNote`**: unchanged.
 Bumped `@actual-app/api` to `^26.12.0` and reran the full suite -- 564/564 passing (after fixing an unrelated, pre-existing time-bomb: three `actualServiceTemplates.test.js` fixtures hardcoded `budgetMonth.month: '2026-11'` instead of deriving it from the real clock `getBudgetVsActual` checks against, which only broke once the calendar actually rolled over to December). Updated the README's "Validated against" line.
 Affected files: `package.json`, `package-lock.json`, `README.md`, `test/actualServiceTemplates.test.js`
+
+### [FEATURE] Budget Templates: apply directly, real estimates for every type — DONE
+Follow-up to the 26.12.0 compatibility review's headline finding. Wires in `applyCategoryTemplate(month, categoryId)` and `getCategoryTemplateAmount(month, categoryId)`, both new in Actual Budget 26.12.0.
+
+`actualService.js` adds `getCategoryTemplateAmount(categoryId, month)` (cents -> dollars, same convention as every other budget figure here) and `applyCategoryTemplate(categoryId, month)`, both defaulting `month` to the current month. `getBudgetTemplates()` now calls `getCategoryTemplateAmount` for just the categories whose template type has no local basis (Schedule/Periodic/Spend/Remainder — see `computeTemplateAmount`'s own comment), in parallel, with each call's failure caught individually (a schedule Actual can't find, say) so it can't take down the rest of the page; a successful result is tagged `computedSource: 'actual'` so the UI can show where the number came from, versus `'local'` for this app's own estimate.
+
+New admin-only route `POST /api/data/budget-templates/apply` (`{categoryId}`) refreshes the budget, calls `applyCategoryTemplate`, and returns the refreshed `getBudgetTemplates()` result — unlike the save route, it passes `err.message` straight through to the client instead of a generic message, since a template-apply failure (e.g. a missing schedule) is actionable information, not just a connectivity problem.
+
+Budget Templates page: rows with status **Needs Apply** (and a real, recognized, non-goal template type) now get an **Apply** button, admin-only, gated behind a native `confirm()` since it writes a budgeted amount straight into the real budget. The Computed column shows a small `ACTUAL` tag when that figure came from Actual's own engine rather than this app's estimate. Updated the page's explanatory copy and the README's Budget Templates section to describe both, noting the 26.12.0+ server requirement (an older server falls back to exactly the prior behavior: no Apply button, no estimate for those four types).
+
+This directly resolves gap (2) from "Budget Templates: fuller grammar / local-apply coverage" above. Gap (1) (uncommon grammar forms this app's own builder never produces) is unrelated and still open.
+Affected files: `src/actualService.js`, `src/routes.js`, `src/budgetTemplates.js`, `public/budget-templates.html`, `README.md`, `test/actualServiceTemplates.test.js`, `test/routes.test.js`

@@ -1330,6 +1330,31 @@ async function getBudgetReviewTrends() {
 // Insights and Budget Review already fetch, plus this month's income for
 // percentage-of-income rules and a name-keyed lookup of every other
 // category's own budget/spend for percentage-of-category rules.
+// Template types this app has no local basis to estimate (see
+// computeTemplateAmount's own comment) -- Actual's own template engine
+// can, via api.getCategoryTemplateAmount (added in Actual 26.12.0).
+const NO_LOCAL_BASIS_TYPES = new Set(['schedule', 'periodic', 'spend', 'remainder']);
+
+// Real computed amount for one category's template this month, straight
+// from Actual's own dry-run template engine -- covers every type
+// (Schedule/Periodic/Spend/Remainder included), unlike computeTemplateAmount's
+// local heuristic. Cents -> dollars, matching every other budget amount
+// this app surfaces. Throws on a template Actual's own engine rejects
+// (e.g. a schedule name that no longer exists) -- callers decide how to
+// handle that.
+async function getCategoryTemplateAmount(categoryId, month) {
+  const cents = await api.getCategoryTemplateAmount(month || currentMonthStr(), categoryId);
+  return cents / 100;
+}
+
+// Triggers Actual's own "Apply Template" action for one category -- the
+// same action Actual's own UI's apply button runs -- turning a written
+// #template/#goal rule into an actual budgeted amount for `month`.
+// Mutates the real budget; throws on any template error.
+async function applyCategoryTemplate(categoryId, month) {
+  await api.applyCategoryTemplate(month || currentMonthStr(), categoryId);
+}
+
 async function getBudgetTemplates() {
   const currentMonth = currentMonthStr();
   const [categories, categoryGroups, currentBudget, categoryTrends, { income }] = await Promise.all([
@@ -1348,18 +1373,42 @@ async function getBudgetTemplates() {
   // callers below work with plain text.
   const noteRows = await Promise.all(visibleCategories.map(c => api.getNote(c.id)));
   const notes = noteRows.map(row => (row ? row.note : null));
+  const parsedList = notes.map(note => parseTemplateNote(note));
+
+  // Ask Actual's own engine for the real amount, but only for the
+  // categories whose template type has no local basis -- each call is a
+  // live round trip to the server, and a failure for one category (a
+  // schedule Actual can't find, say) is caught individually so it can't
+  // take down the rest of the page.
+  const actualComputedByCategory = new Map();
+  await Promise.all(visibleCategories.map(async (cat, i) => {
+    const parsed = parsedList[i];
+    if (!parsed || !NO_LOCAL_BASIS_TYPES.has(parsed.type)) return;
+    try {
+      actualComputedByCategory.set(cat.id, await getCategoryTemplateAmount(cat.id, currentMonth));
+    } catch (err) {
+      logger.warn(`Budget Templates: couldn't get Actual's computed amount for category ${cat.id}: ${err.message}`);
+    }
+  }));
 
   const rows = visibleCategories.map((cat, i) => {
     const note = notes[i];
-    const parsed = parseTemplateNote(note);
+    const parsed = parsedList[i];
     const budget = budgetedByCategory.get(cat.id);
     const trend = trendByCategory.get(cat.id);
     let computed = { computable: false };
+    let computedSource = null;
     if (parsed && parsed.type && parsed.type !== 'unknown' && parsed.type !== 'goal') {
       computed = computeTemplateAmount(parsed.type, parsed.fields, {
         monthlyTotals: trend ? trend.monthlyTotals : [],
         income, currentMonth, categoryLookup
       });
+      if (computed.computable) {
+        computedSource = 'local';
+      } else if (actualComputedByCategory.has(cat.id)) {
+        computed = { computable: true, amount: actualComputedByCategory.get(cat.id) };
+        computedSource = 'actual';
+      }
     }
     const monthlyTotals = trend ? trend.monthlyTotals : [];
     const avgSpend = monthlyTotals.length > 0
@@ -1376,6 +1425,7 @@ async function getBudgetTemplates() {
       rawLine: parsed && parsed.type === 'unknown' ? parsed.raw : null,
       computedAmount: computed.computable ? computed.amount : null,
       computable: computed.computable,
+      computedSource,
       budgeted: budget ? budget.budgeted : 0,
       avgSpend
     };
@@ -1669,6 +1719,7 @@ module.exports = {
   getMetricTransactions, getFireProgress, getRetirementModel, getMonteCarloProjection, getMonteCarloCompare, getBudgetSummaryData,
   getConsciousSpendingMonth, getConsciousSpendingYear, getWrappedData, getMonthlySavingsHistory, getTrendsData, getNetWorthHistory,
   getBudgetReviewData, getBudgetReviewTrends, getBudgetTemplates, setCategoryTemplate,
+  getCategoryTemplateAmount, applyCategoryTemplate,
   testConnection,
   runBankSync, getBankSyncStatuses, shutdown, isReady,
   // Exported for unit testing (pure functions, no @actual-app/api calls).
