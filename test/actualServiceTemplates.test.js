@@ -101,7 +101,7 @@ describe('getBudgetTemplates', () => {
     installFullFakeApi({
       categories,
       notesByCategory: { cat1: '#template 600' },
-      budgetMonth: { month: '2026-11', categories: [{ id: 'cat1', name: 'Restaurants & Out to Eat', budgeted: 60000, spent: 0, balance: 0 }] }
+      budgetMonth: { month: new Date().toISOString().slice(0, 7), categories: [{ id: 'cat1', name: 'Restaurants & Out to Eat', budgeted: 60000, spent: 0, balance: 0 }] }
     });
     delete require.cache[require.resolve('../src/actualClient')];
     delete require.cache[require.resolve('../src/actualService')];
@@ -118,10 +118,11 @@ describe('getBudgetTemplates', () => {
 
   test('includes the trailing 12-month average spend for comparison against the template and budget', async () => {
     const categories = [{ id: 'cat1', name: 'Groceries', is_income: false, hidden: false }];
+    const currentMonth = new Date().toISOString().slice(0, 7);
     installFullFakeApi({
       categories,
       notesByCategory: { cat1: '#template 1000' },
-      budgetMonth: { month: '2026-11', categories: [{ id: 'cat1', name: 'Groceries', budgeted: 100000, spent: 0, balance: 0 }] },
+      budgetMonth: { month: currentMonth, categories: [{ id: 'cat1', name: 'Groceries', budgeted: 100000, spent: 0, balance: 0 }] },
       monthlySpendCentsByCategory: { cat1: 125000 }
     });
     delete require.cache[require.resolve('../src/actualClient')];
@@ -139,7 +140,7 @@ describe('getBudgetTemplates', () => {
     installFullFakeApi({
       categories,
       notesByCategory: {},
-      budgetMonth: { month: '2026-11', categories: [{ id: 'cat1', name: 'Groceries', budgeted: 0, spent: 0, balance: 0 }] }
+      budgetMonth: { month: new Date().toISOString().slice(0, 7), categories: [{ id: 'cat1', name: 'Groceries', budgeted: 0, spent: 0, balance: 0 }] }
     });
     delete require.cache[require.resolve('../src/actualClient')];
     delete require.cache[require.resolve('../src/actualService')];
