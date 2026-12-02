@@ -147,12 +147,7 @@
       <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
         <span id="viewerBadge" hidden style="font-size:12px; font-weight:700; padding:5px 10px; border-radius:999px; background:color-mix(in srgb, var(--accent) 15%, transparent); color:var(--accent-dark);">Read-only access</span>
         <button id="themeToggleBtn" title="Toggle dark mode" class="btn btn-ghost">🌙</button>
-        <a href="/explorer.html" class="btn btn-ghost">Data Explorer</a>
-        <a href="/trends.html" class="btn btn-ghost">📈 Trends</a>
         <a href="/networth.html" class="btn btn-ghost">💰 Net Worth</a>
-        <a href="/retirement.html" class="btn btn-ghost">🎯 Retirement Modeling</a>
-        <a href="/monte-carlo.html" class="btn btn-ghost">🎲 Monte Carlo</a>
-        <a href="/conscious-spending.html" class="btn btn-ghost">🧭 Conscious Spending</a>
         <a href="/budget-review.html" class="btn btn-ghost">📋 Budget Review</a>
         <a href="/budget-templates.html" class="btn btn-ghost">🧩 Budget Templates</a>
         <a href="/wrapped.html" class="btn btn-ghost">🎉 Wrapped</a>
@@ -174,7 +169,6 @@
         <div style="display:flex; align-items:center; gap:14px;">
           <select id="summaryMonth" style="font-size:13px; border-radius:8px; border:1px solid var(--border); background:var(--card-bg); color:var(--text); padding:6px 8px;"></select>
           <button id="customizeWidgetsBtn" style="background:none; border:none; cursor:pointer; font-size:13px; color:var(--text-muted); font-family:inherit;">⚙ Customize</button>
-          <a href="/explorer.html" style="font-size:13px; text-decoration:none;">View all transactions →</a>
         </div>
       </div>
 
@@ -407,7 +401,7 @@
       <!-- Financial Independence (FIRE) -->
       <div id="fireWidget" hidden class="card" style="padding:26px 32px; margin-top:20px;">
         <div class="label-caps" style="margin-bottom:16px; display:flex; align-items:center; gap:6px;">Financial Independence
-          <span class="info-tip" tabindex="0">i<span class="info-tip-content">FIRE Number = Annual Expenses × (100 ÷ withdrawal rate) — the classic "4% rule" is a 25x multiple. % Reached = your net worth ÷ that number. Years to FI projects your current savings pace compounding at your Financial Insights return rate until net worth reaches the FIRE Number. There's no way to derive a personal FIRE target from your data — set your own Annual Expenses below, or leave it blank to use your trailing 12-month average spend, annualized. If you've set a birthdate and Social Security benefit in Settings, the FIRE Number is reduced by your monthly benefit once you'd reach your chosen claiming age — before that age, it still assumes full expenses covered from savings alone.</span></span>
+          <span class="info-tip" tabindex="0">i<span class="info-tip-content">FIRE Number = Annual Expenses × (100 ÷ withdrawal rate) — the classic "4% rule" is a 25x multiple. % Reached = your net worth ÷ that number. Years to FI projects your current savings pace compounding at your Financial Insights return rate until net worth reaches the FIRE Number. There's no way to derive a personal FIRE target from your data — set your own Annual Expenses below, or leave it blank to use your trailing 12-month average spend, annualized. No tax, Social Security, or account-type modeling here — just the classic rule of thumb.</span></span>
         </div>
 
         <div style="display:flex; align-items:center; gap:28px; flex-wrap:wrap; margin-bottom:22px; padding-bottom:22px; border-bottom:1px solid var(--border);">
@@ -424,7 +418,6 @@
           <div style="flex:1; min-width:200px;">
             <div id="fireYearsText" class="num" style="font-size:18px; font-weight:800; margin-bottom:4px;">—</div>
             <div style="font-size:13px; color:var(--text-secondary); line-height:1.5;">to reach financial independence, at your current savings pace compounding at your Insights return rate.</div>
-            <div id="fireAgeAtFiText" style="font-size:13px; color:var(--text-secondary); line-height:1.5; margin-top:2px;" hidden></div>
           </div>
         </div>
 
@@ -449,37 +442,10 @@
                 <option value="4.5">4.5% (22x)</option>
               </select>
             </div>
-            <div style="display:flex; align-items:center; gap:6px; margin-top:6px;">
-              <input type="number" id="fireTaxRate" min="0" max="60" step="1" placeholder="0" title="Flat effective tax rate on withdrawals from accounts not tagged Traditional/Roth in Settings (0 = untaxed)" style="width:100%; padding:5px 7px; font-size:12px; border-radius:6px; border:1px solid var(--border); background:var(--card-bg); color:var(--text);">
-              <span style="font-size:11.5px; color:var(--text-muted); flex-shrink:0;">% tax on withdrawals</span>
-            </div>
-            <div style="display:flex; align-items:center; gap:6px; margin-top:6px;">
-              <select id="fireFilingStatus" title="Tax filing status, used for Traditional-account withdrawals and RMDs" style="width:100%; padding:5px 7px; font-size:12px; border-radius:6px; border:1px solid var(--border); background:var(--card-bg); color:var(--text);">
-                <option value="single">Single</option>
-                <option value="marriedJointly">Married Filing Jointly</option>
-              </select>
-              <span style="font-size:11.5px; color:var(--text-muted); flex-shrink:0; white-space:nowrap;">filing status</span>
-            </div>
           </div>
         </div>
-        <p id="fireSsNote" hidden class="field-hint" style="margin-top:8px; margin-bottom:4px; color:var(--accent);"></p>
         <p class="field-hint" style="margin-top:8px; margin-bottom:4px;">Rule of thumb: 4% (25x expenses) is the standard baseline; a lower rate like 3–3.5% adds a safety margin for a longer retirement.</p>
-        <p class="field-hint" style="margin-top:0; margin-bottom:4px;">Tag accounts Traditional or Roth in <a href="/settings.html">Settings</a> for real marginal-bracket tax and Required Minimum Distributions on those specific accounts instead of the flat rate above — see the README for exactly what is (and isn't) modeled.</p>
-        <p class="field-hint" style="margin-top:0; margin-bottom:16px;">This is a simple math projection from your own historical data, not financial advice, and doesn't account for inflation — your Annual Expenses figure is held constant in today's dollars, so the real cost of living by the time you reach this number will be higher. Set your birthdate and Social Security benefit estimates in <a href="/settings.html">Settings</a> to factor Social Security into the FIRE Number.</p>
-
-        <div id="targetRetirementSection" style="padding-top:16px; border-top:1px solid var(--border);">
-          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-            <div style="font-size:13px; font-weight:700; color:var(--text-secondary); display:flex; align-items:center; gap:6px;">Target Retirement Age
-              <span class="info-tip" tabindex="0">i<span class="info-tip-content">Solves backward from an age you pick for the monthly savings pace that would actually get you to the FIRE Number by then, and compares it to what you're saving today — so a shortfall shows up as a concrete dollar amount instead of just a distant "years to FI".</span></span>
-            </div>
-            <div style="display:flex; align-items:center; gap:8px;">
-              <input type="number" id="fireTargetRetirementAge" min="1" max="100" placeholder="e.g. 55" style="width:80px; padding:5px 7px; font-size:13px; border-radius:6px; border:1px solid var(--border); background:var(--card-bg); color:var(--text);">
-              <span style="font-size:12.5px; color:var(--text-muted);">years old</span>
-            </div>
-          </div>
-          <p id="targetRetirementNoBirthdate" hidden class="field-hint" style="margin:0;">Set your birthdate in <a href="/settings.html">Settings</a> first — this needs to know your current age.</p>
-          <div id="targetRetirementResult" hidden></div>
-        </div>
+        <p class="field-hint" style="margin-top:0; margin-bottom:16px;">This is a simple math projection from your own historical data, not financial advice, and doesn't account for inflation, taxes, or Social Security — your Annual Expenses figure is held constant in today's dollars, so the real cost of living by the time you reach this number will be higher.</p>
       </div>
         </div>
       </details>
@@ -725,9 +691,6 @@
       document.getElementById('widgetFire').checked = widgets.fire !== false;
       document.getElementById('fireExpensesOverride').value = config.fireAnnualExpenses || '';
       document.getElementById('fireWithdrawalRate').value = config.fireWithdrawalRatePct ?? 4;
-      document.getElementById('fireTaxRate').value = config.fireTaxRatePct || '';
-      document.getElementById('fireFilingStatus').value = config.fireFilingStatus || 'single';
-      document.getElementById('fireTargetRetirementAge').value = config.fireTargetRetirementAge || '';
 
       const isConfigured = !!(config.actualUrl && config.actualPasswordSet && config.syncId);
       if (isConfigured) {
@@ -1364,79 +1327,19 @@
           ? 'You\'ve reached FIRE!'
           : `${data.yearsToFI} yr ${data.monthsRemainderToFI} mo`;
 
-      const ageAtFiText = document.getElementById('fireAgeAtFiText');
-      if (data.ageAtFI && !(data.yearsToFI === 0 && data.monthsRemainderToFI === 0)) {
-        ageAtFiText.innerText = `You'd be age ${data.ageAtFI.years}${data.ageAtFI.months > 0 ? ` yr ${data.ageAtFI.months} mo` : ''}.`;
-        ageAtFiText.hidden = false;
-      } else {
-        ageAtFiText.hidden = true;
-      }
-
       document.getElementById('fireNetWorth').innerText = formatCurrency(data.netWorth);
       document.getElementById('fireNumberValue').innerText = formatCurrency(data.fireNumber);
       document.getElementById('fireExpensesValue').innerText = formatCurrency(data.annualExpenses)
         + (data.usesCustomExpenses ? '' : '/yr (auto)');
       document.getElementById('fireExpensesOverride').placeholder = `auto: ${formatCurrency(data.autoAnnualExpenses)}`;
-
-      const ssNote = document.getElementById('fireSsNote');
-      if (data.socialSecurity) {
-        const years = Math.floor(data.socialSecurity.yearsUntilEligible);
-        const months = Math.round((data.socialSecurity.yearsUntilEligible - years) * 12);
-        const eligibleText = data.socialSecurity.yearsUntilEligible <= 0
-          ? 'already eligible'
-          : `in ${years} yr${years === 1 ? '' : 's'}${months > 0 ? ` ${months} mo` : ''}`;
-        ssNote.innerText = `Includes Social Security: ${formatCurrency(data.socialSecurity.annualBenefit / 12)}/mo, ${eligibleText}. Until then, the FIRE Number still assumes full expenses from savings.`;
-        ssNote.hidden = false;
-      } else {
-        ssNote.hidden = true;
-      }
-
-      renderTargetRetirement(data);
-    }
-
-    function renderTargetRetirement(data) {
-      const noBirthdateNote = document.getElementById('targetRetirementNoBirthdate');
-      const resultEl = document.getElementById('targetRetirementResult');
-      const targetAgeEntered = document.getElementById('fireTargetRetirementAge').value !== '';
-
-      noBirthdateNote.hidden = !(targetAgeEntered && !data.hasBirthdate);
-      resultEl.hidden = true;
-      if (!data.targetRetirement) return;
-
-      const t = data.targetRetirement;
-      if (t.alreadyPassed) {
-        resultEl.innerHTML = `<p class="field-hint" style="margin:0;">Age ${t.targetAge} has already passed at your current age — pick a later target to see what it'd take.</p>`;
-        resultEl.hidden = false;
-        return;
-      }
-
-      const years = Math.floor(t.monthsToTarget / 12);
-      const months = t.monthsToTarget % 12;
-      const timeText = `${years} yr${years === 1 ? '' : 's'}${months > 0 ? ` ${months} mo` : ''}`;
-      const gapAbs = formatCurrency(Math.abs(t.gap));
-
-      let message;
-      if (t.onTrack) {
-        message = `On pace to retire by age ${t.targetAge} (in ${timeText}) — you could save ${gapAbs} less/month and still get there, or keep the surplus as a safety margin.`;
-      } else {
-        message = `To retire by age ${t.targetAge} (in ${timeText}), save ${gapAbs} more/month — via more income or ${gapAbs} less in monthly spending.`;
-      }
-      const color = t.onTrack ? 'var(--positive)' : 'var(--negative)';
-      resultEl.innerHTML = `
-        <p style="margin:0 0 6px; font-size:13.5px; color:${color}; font-weight:600;">${message}</p>
-        <p class="field-hint" style="margin:0;">Needs ${formatCurrency(t.requiredMonthlyContribution)}/mo saved vs. ${formatCurrency(t.actualMonthlyContribution)}/mo actually saved now, to reach a ${formatCurrency(t.targetFireNumber)} FIRE Number at that age.</p>`;
-      resultEl.hidden = false;
     }
 
     async function loadFireProgress() {
       const fireAnnualExpenses = document.getElementById('fireExpensesOverride').value;
       const fireWithdrawalRatePct = document.getElementById('fireWithdrawalRate').value;
-      const fireTaxRatePct = document.getElementById('fireTaxRate').value || '0';
-      const fireFilingStatus = document.getElementById('fireFilingStatus').value;
-      const targetRetirementAge = document.getElementById('fireTargetRetirementAge').value;
       let res;
       try {
-        res = await fetch(`/api/data/fire-progress?fireAnnualExpenses=${encodeURIComponent(fireAnnualExpenses)}&fireWithdrawalRatePct=${encodeURIComponent(fireWithdrawalRatePct)}&fireTaxRatePct=${encodeURIComponent(fireTaxRatePct)}&fireFilingStatus=${encodeURIComponent(fireFilingStatus)}&targetRetirementAge=${encodeURIComponent(targetRetirementAge)}`);
+        res = await fetch(`/api/data/fire-progress?fireAnnualExpenses=${encodeURIComponent(fireAnnualExpenses)}&fireWithdrawalRatePct=${encodeURIComponent(fireWithdrawalRatePct)}`);
       } catch (err) {
         return;
       }
@@ -1457,19 +1360,6 @@
     });
     document.getElementById('fireWithdrawalRate').addEventListener('change', (e) => {
       saveDashboardPreference({ fireWithdrawalRatePct: parseFloat(e.target.value) });
-      loadFireProgress();
-    });
-    document.getElementById('fireTaxRate').addEventListener('change', (e) => {
-      saveDashboardPreference({ fireTaxRatePct: parseFloat(e.target.value) || 0 });
-      loadFireProgress();
-    });
-    document.getElementById('fireFilingStatus').addEventListener('change', (e) => {
-      saveDashboardPreference({ fireFilingStatus: e.target.value });
-      loadFireProgress();
-    });
-    document.getElementById('fireTargetRetirementAge').addEventListener('change', (e) => {
-      const value = parseFloat(e.target.value) || null;
-      saveDashboardPreference({ fireTargetRetirementAge: value });
       loadFireProgress();
     });
 

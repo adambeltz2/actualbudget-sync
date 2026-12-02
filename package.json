@@ -11,7 +11,6 @@
     "lodash": "^4.17.21",
     "node-cron": "^4.6.0",
     "nodemailer": "^10.6.1",
-    "pdfkit": "^0.21.0",
     "winston": "^3.11.0",
     "winston-daily-rotate-file": "^5.0.0"
   }

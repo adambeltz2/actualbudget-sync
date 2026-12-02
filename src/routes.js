@@ -9,10 +9,6 @@ const auth = require('./auth');
 const actualService = require('./actualService');
 const { sendWebhookReport } = require('./webhookReport');
 const { sendSummaryReport, sendWeeklySummaryReport } = require('./summaryJob');
-const { buildZip } = require('./zipWriter');
-const { buildMonteCarloPdf } = require('./monteCarloReport');
-const { ALLOCATIONS } = require('./monteCarlo');
-const { getContributionLimits } = require('./contributionLimits');
 
 const router = express.Router();
 const { requireAdmin } = auth;
@@ -193,20 +189,6 @@ router.get('/api/logs/stream', (req, res) => {
   req.on('close', () => { clearInterval(interval); res.end(); });
 });
 
-const VALID_SORTS = new Set(['date_desc', 'date_asc', 'amount_desc', 'amount_asc']);
-function parseSort(value) {
-  return VALID_SORTS.has(value) ? value : 'date_desc';
-}
-
-// Repeated query keys (?accountId=a&accountId=b) parse as an array already;
-// a single occurrence parses as a plain string — normalize both to an array,
-// or undefined when absent, for buildTransactionFilters' $oneof filter.
-function parseIdList(value) {
-  if (value === undefined) return undefined;
-  return [].concat(value);
-}
-
-// --- Data explorer (read-only) ---
 function requireActualConfigured(req, res) {
   const config = getConfig();
   if (!config.actualUrl || !config.actualPassword || !config.syncId) {
@@ -230,63 +212,6 @@ router.get('/api/data/accounts', async (req, res) => {
   } catch (err) {
     logger.error('Data explorer accounts request failed: ' + err.message);
     res.status(500).json({ error: 'Failed to load accounts.' });
-  }
-});
-
-router.get('/api/data/categories', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-    res.json(await actualService.getCategories());
-  } catch (err) {
-    logger.error('Data explorer categories request failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to load categories.' });
-  }
-});
-
-// Separate from /api/data/categories (which stays a flat list — several
-// server-side functions already depend on that shape) so the Data
-// Explorer's category filter can group its dropdown by Actual's own
-// category groups without changing anything that already consumes the flat one.
-router.get('/api/data/category-groups', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-    res.json(await actualService.getCategoryGroups());
-  } catch (err) {
-    logger.error('Category groups request failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to load category groups.' });
-  }
-});
-
-router.get('/api/data/transactions', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
-    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
-    const filters = {
-      accountId: parseIdList(req.query.accountId),
-      categoryId: parseIdList(req.query.categoryId),
-      startDate: req.query.startDate || undefined,
-      endDate: req.query.endDate || undefined,
-      search: req.query.search || undefined
-    };
-
-    const sort = parseSort(req.query.sort);
-    const [transactions, total] = await Promise.all([
-      actualService.queryTransactions({ ...filters, limit, offset, sort }),
-      actualService.countTransactions(filters)
-    ]);
-
-    res.json({ transactions, total, limit, offset });
-  } catch (err) {
-    logger.error('Data explorer transactions request failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to load transactions.' });
   }
 });
 
@@ -445,292 +370,14 @@ router.get('/api/data/fire-progress', async (req, res) => {
     const fireWithdrawalRatePct = req.query.fireWithdrawalRatePct !== undefined
       ? Math.min(Math.max(parseFloat(req.query.fireWithdrawalRatePct), 1), 20)
       : (config.fireWithdrawalRatePct ?? 4);
-    const fireTaxRatePct = req.query.fireTaxRatePct !== undefined
-      ? Math.min(Math.max(parseFloat(req.query.fireTaxRatePct) || 0, 0), 60)
-      : (config.fireTaxRatePct ?? 0);
-    const fireFilingStatus = req.query.fireFilingStatus === 'marriedJointly' ? 'marriedJointly'
-      : req.query.fireFilingStatus === 'single' ? 'single'
-      : (config.fireFilingStatus || 'single');
-    const targetRetirementAge = req.query.targetRetirementAge !== undefined
-      ? parseFloat(req.query.targetRetirementAge) || null
-      : (config.fireTargetRetirementAge || null);
     const progress = await actualService.getFireProgress({
-      fireAnnualExpenses, fireWithdrawalRatePct, fireTaxRatePct, fireFilingStatus,
-      traditionalAccountIds: config.traditionalAccountIds || [], rothAccountIds: config.rothAccountIds || [],
-      annualReturnRatePct: config.insightsAnnualReturnPct ?? 7,
-      birthdate: config.fireBirthdate || null,
-      ssClaimingChoice: config.ssClaimingChoice || null,
-      ssAge62MonthlyBenefit: config.ssAge62MonthlyBenefit,
-      ssFraAgeYears: config.ssFraAgeYears, ssFraAgeMonths: config.ssFraAgeMonths,
-      ssFraMonthlyBenefit: config.ssFraMonthlyBenefit,
-      ssAge70MonthlyBenefit: config.ssAge70MonthlyBenefit,
-      targetRetirementAge
+      fireAnnualExpenses, fireWithdrawalRatePct,
+      annualReturnRatePct: config.insightsAnnualReturnPct ?? 7
     });
     res.json(progress);
   } catch (err) {
     logger.error('FIRE progress request failed: ' + err.message);
     res.status(500).json({ error: 'Failed to compute FIRE progress.' });
-  }
-});
-
-// Backs the Retirement Modeling page — same target-age goal-seek as
-// fire-progress, but with an adjustable monthly contribution scenario, so
-// query params (not just config) drive every input: none of this is meant
-// to overwrite the Dashboard FIRE widget's own saved settings.
-router.get('/api/data/retirement-model', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-    const fireAnnualExpenses = req.query.fireAnnualExpenses !== undefined
-      ? parseFloat(req.query.fireAnnualExpenses) || 0
-      : (config.fireAnnualExpenses || 0);
-    const fireWithdrawalRatePct = req.query.fireWithdrawalRatePct !== undefined
-      ? Math.min(Math.max(parseFloat(req.query.fireWithdrawalRatePct), 1), 20)
-      : (config.fireWithdrawalRatePct ?? 4);
-    const fireTaxRatePct = req.query.fireTaxRatePct !== undefined
-      ? Math.min(Math.max(parseFloat(req.query.fireTaxRatePct) || 0, 0), 60)
-      : (config.fireTaxRatePct ?? 0);
-    const fireFilingStatus = req.query.fireFilingStatus === 'marriedJointly' ? 'marriedJointly'
-      : req.query.fireFilingStatus === 'single' ? 'single'
-      : (config.fireFilingStatus || 'single');
-    const annualReturnRatePct = req.query.annualReturnRatePct !== undefined
-      ? Math.min(Math.max(parseFloat(req.query.annualReturnRatePct), -20), 30)
-      : (config.insightsAnnualReturnPct ?? 7);
-    const targetRetirementAge = req.query.targetRetirementAge !== undefined
-      ? parseFloat(req.query.targetRetirementAge) || null
-      : null;
-    const modeledMonthlyContribution = req.query.modeledMonthlyContribution !== undefined && req.query.modeledMonthlyContribution !== ''
-      ? parseFloat(req.query.modeledMonthlyContribution)
-      : null;
-    const contributionStopAge = req.query.contributionStopAge !== undefined && req.query.contributionStopAge !== ''
-      ? Math.min(Math.max(parseFloat(req.query.contributionStopAge), 0), 120)
-      : null;
-    const model = await actualService.getRetirementModel({
-      targetRetirementAge, modeledMonthlyContribution: Number.isFinite(modeledMonthlyContribution) ? modeledMonthlyContribution : null,
-      contributionStopAge: Number.isFinite(contributionStopAge) ? contributionStopAge : null,
-      fireAnnualExpenses, fireWithdrawalRatePct, fireTaxRatePct, fireFilingStatus, annualReturnRatePct,
-      traditionalAccountIds: config.traditionalAccountIds || [], rothAccountIds: config.rothAccountIds || [],
-      birthdate: config.fireBirthdate || null,
-      ssClaimingChoice: config.ssClaimingChoice || null,
-      ssAge62MonthlyBenefit: config.ssAge62MonthlyBenefit,
-      ssFraAgeYears: config.ssFraAgeYears, ssFraAgeMonths: config.ssFraAgeMonths,
-      ssFraMonthlyBenefit: config.ssFraMonthlyBenefit,
-      ssAge70MonthlyBenefit: config.ssAge70MonthlyBenefit
-    });
-    res.json(model);
-  } catch (err) {
-    logger.error('Retirement model request failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to compute the retirement model.' });
-  }
-});
-
-const MONTE_CARLO_ALLOCATIONS = new Set(['conservative', 'moderate', 'aggressive']);
-
-// Shared by the JSON, .zip, and .pdf Monte Carlo endpoints so all three
-// read the exact same scenario out of the same query string.
-function parseMonteCarloParams(req, config) {
-  const retireAge = parseFloat(req.query.retireAge);
-  const allocation = MONTE_CARLO_ALLOCATIONS.has(req.query.allocation) ? req.query.allocation : 'moderate';
-  const inflationPct = req.query.inflationPct !== undefined ? Math.min(Math.max(parseFloat(req.query.inflationPct), 0), 15) : 3.0;
-  const withdrawalRatePct = req.query.withdrawalRatePct !== undefined ? Math.min(Math.max(parseFloat(req.query.withdrawalRatePct), 1), 20) : 3.8;
-  const includeSocialSecurity = req.query.includeSocialSecurity === 'true';
-  // Three separate contribution fields (401k/employer plan, IRA, taxable/
-  // other) rather than one lump sum — each has its own IRS limit, and the
-  // breakdown is worth keeping for the export/PDF even though the
-  // simulation itself still pools them into one combined annual flow.
-  // Omitting all three (first load) keeps the "use my real current savings
-  // pace" default; providing any of them switches to an explicit scenario,
-  // treating the other, unset fields as 0 rather than falling back to the
-  // real pace for just that slice.
-  const contribFieldsProvided = ['contribution401k', 'contributionIra', 'contributionOther'].some(
-    k => req.query[k] !== undefined && req.query[k] !== ''
-  );
-  const contribution401k = Math.max(0, parseFloat(req.query.contribution401k) || 0);
-  const contributionIra = Math.max(0, parseFloat(req.query.contributionIra) || 0);
-  const contributionOther = Math.max(0, parseFloat(req.query.contributionOther) || 0);
-  const annualContribution = contribFieldsProvided ? (contribution401k + contributionIra + contributionOther) : null;
-  // Null (omitted) means "contribute all the way to retireAge," unchanged
-  // from before this existed. Clamped to a sane age range rather than
-  // trusting an arbitrary query value outright.
-  const contributionStopAge = req.query.contributionStopAge !== undefined && req.query.contributionStopAge !== ''
-    ? Math.min(Math.max(parseFloat(req.query.contributionStopAge), 0), 120)
-    : null;
-  const glidepath = req.query.glidepath === 'true';
-  const pensionMonthly = req.query.pensionMonthly !== undefined ? Math.max(0, parseFloat(req.query.pensionMonthly) || 0) : 0;
-  const oneTimeExpense = req.query.oneTimeExpense !== undefined ? Math.max(0, parseFloat(req.query.oneTimeExpense) || 0) : 0;
-  const survivor = req.query.survivor === 'true';
-  // 10,000 paths is the headline number shown on the page; capped here so a
-  // crafted request can't force an arbitrarily expensive simulation.
-  const paths = req.query.paths !== undefined ? Math.min(Math.max(parseInt(req.query.paths, 10) || 2000, 200), 10000) : 2000;
-
-  return {
-    retireAge: Number.isFinite(retireAge) ? retireAge : 55,
-    allocation, inflationPct, withdrawalRatePct, includeSocialSecurity,
-    annualContribution: Number.isFinite(annualContribution) ? annualContribution : null,
-    contributionStopAge: Number.isFinite(contributionStopAge) ? contributionStopAge : null,
-    contribution401k, contributionIra, contributionOther,
-    glidepath, pensionMonthly, oneTimeExpense, survivor, paths,
-    fireAnnualExpenses: config.fireAnnualExpenses || 0,
-    fireWithdrawalRatePct: config.fireWithdrawalRatePct ?? 4,
-    fireTaxRatePct: config.fireTaxRatePct ?? 0,
-    traditionalAccountIds: config.traditionalAccountIds || [], rothAccountIds: config.rothAccountIds || [],
-    fireFilingStatus: config.fireFilingStatus || 'single',
-    birthdate: config.fireBirthdate || null,
-    ssClaimingChoice: config.ssClaimingChoice || null,
-    ssAge62MonthlyBenefit: config.ssAge62MonthlyBenefit,
-    ssFraAgeYears: config.ssFraAgeYears, ssFraAgeMonths: config.ssFraAgeMonths,
-    ssFraMonthlyBenefit: config.ssFraMonthlyBenefit,
-    ssAge70MonthlyBenefit: config.ssAge70MonthlyBenefit
-  };
-}
-
-router.get('/api/data/monte-carlo', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-    const params = parseMonteCarloParams(req, config);
-    const projection = await actualService.getMonteCarloProjection(params);
-    if (projection.hasBirthdate) {
-      projection.contributionLimits = getContributionLimits(projection.currentAge);
-      projection.contributionBreakdown = {
-        contribution401k: params.contribution401k, contributionIra: params.contributionIra, contributionOther: params.contributionOther
-      };
-    }
-    res.json(projection);
-  } catch (err) {
-    logger.error('Monte Carlo projection request failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to run the Monte Carlo simulation.' });
-  }
-});
-
-router.get('/api/data/monte-carlo/compare', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-    const params = parseMonteCarloParams(req, config);
-    const compare = await actualService.getMonteCarloCompare({ ...params, paths: Math.min(params.paths, 1500) });
-    res.json(compare);
-  } catch (err) {
-    logger.error('Monte Carlo compare request failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to compute the comparison table.' });
-  }
-});
-
-router.get('/api/data/monte-carlo/export', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-    const params = parseMonteCarloParams(req, config);
-    const projection = await actualService.getMonteCarloProjection(params);
-    if (!projection.hasBirthdate) {
-      res.status(400).json({ error: 'Set your birthdate in Settings before exporting a Monte Carlo report.' });
-      return;
-    }
-    const { result } = projection;
-
-    const assumptions = {
-      generatedAt: new Date().toISOString(),
-      retireAge: result.retireAge, endAge: result.endAge,
-      allocation: params.allocation, inflationPct: params.inflationPct, withdrawalRatePct: params.withdrawalRatePct,
-      includeSocialSecurity: params.includeSocialSecurity, socialSecurity: projection.socialSecurity,
-      ssStartAge: result.ssStartAge,
-      annualContribution: params.annualContribution != null ? params.annualContribution : Math.max(0, (projection.monthlyContribution || 0) * 12),
-      contribution401k: params.contribution401k, contributionIra: params.contributionIra, contributionOther: params.contributionOther,
-      contributionLimits: getContributionLimits(projection.currentAge),
-      glidepath: params.glidepath, pensionMonthly: params.pensionMonthly,
-      oneTimeExpense: params.oneTimeExpense, expenseAge: result.expenseAge,
-      survivor: params.survivor, paths: result.paths,
-      netWorth: projection.netWorth, currentAge: projection.currentAge,
-      successPct: result.successPct, longevityAge: result.longevityAge,
-      medianBalanceAtRetirement: result.medianBalanceAtRetirement,
-      medianEndingBalance: result.medianEndingBalance,
-      safeWithdrawalAmount: result.safeWithdrawalAmount
-    };
-
-    const csvRows = [['Age', 'P10', 'P25', 'P50', 'P75', 'P90']];
-    for (let i = 0; i < result.ages.length; i++) {
-      csvRows.push([
-        result.ages[i],
-        Math.round(result.bands.p10[i]), Math.round(result.bands.p25[i]), Math.round(result.bands.p50[i]),
-        Math.round(result.bands.p75[i]), Math.round(result.bands.p90[i])
-      ]);
-    }
-    const percentilesCsv = csvRows.map(row => row.map(csvEscape).join(',')).join('\n');
-
-    const zip = buildZip([
-      { name: 'assumptions.json', data: JSON.stringify(assumptions, null, 2) },
-      { name: 'monte-carlo-percentiles.csv', data: percentilesCsv }
-    ]);
-
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="Retirement-Analysis-${new Date().toISOString().slice(0, 10)}.zip"`);
-    res.send(zip);
-  } catch (err) {
-    logger.error('Monte Carlo export failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to build the export.' });
-  }
-});
-
-router.get('/api/data/monte-carlo/pdf', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-    const params = parseMonteCarloParams(req, config);
-    const projection = await actualService.getMonteCarloProjection(params);
-    if (!projection.hasBirthdate) {
-      res.status(400).json({ error: 'Set your birthdate in Settings before generating a Monte Carlo report.' });
-      return;
-    }
-    const mix = ALLOCATIONS[params.allocation] || ALLOCATIONS.moderate;
-    const pdf = await buildMonteCarloPdf({
-      result: projection.result,
-      scenario: { allocationMean: mix.mean, allocationVol: mix.vol, inflationPct: params.inflationPct, withdrawalRatePct: params.withdrawalRatePct }
-    });
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="Retirement-Analysis-${new Date().toISOString().slice(0, 10)}.pdf"`);
-    res.send(pdf);
-  } catch (err) {
-    logger.error('Monte Carlo PDF generation failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to generate the PDF report.' });
-  }
-});
-
-router.get('/api/data/conscious-spending', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-    const month = req.query.month || undefined;
-    const data = await actualService.getConsciousSpendingMonth({
-      month, categoryClassification: config.categoryClassification || {}, takeHomePayOverride: config.takeHomePayOverride,
-      monthly401kContribution: config.monthly401kContribution || 0
-    });
-    res.json(data);
-  } catch (err) {
-    logger.error('Conscious Spending month request failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to compute the Conscious Spending Plan.' });
-  }
-});
-
-router.get('/api/data/conscious-spending/year', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-    const year = parseInt(req.query.year, 10) || new Date().getFullYear();
-    const data = await actualService.getConsciousSpendingYear({
-      year, categoryClassification: config.categoryClassification || {}, takeHomePayOverride: config.takeHomePayOverride,
-      monthly401kContribution: config.monthly401kContribution || 0
-    });
-    res.json(data);
-  } catch (err) {
-    logger.error('Conscious Spending year request failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to compute the yearly Conscious Spending view.' });
   }
 });
 
@@ -843,75 +490,24 @@ router.get('/api/data/wrapped', async (req, res) => {
   }
 });
 
-router.get('/api/data/trends', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-    const months = Math.min(Math.max(parseInt(req.query.months, 10) || 12, 3), 24);
-    const trends = await actualService.getTrendsData({ months });
-    res.json(trends);
-  } catch (err) {
-    logger.error('Trends request failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to compute trends.' });
-  }
-});
-
+// Net worth history for the chart, plus the Net Savings Over Time section
+// (formerly the standalone Trends page's own endpoint, folded in here when
+// that page was retired — its month-over-month/year-over-year category
+// tables didn't survive, just this savings view).
 router.get('/api/data/networth', async (req, res) => {
   const config = requireActualConfigured(req, res);
   if (!config) return;
   try {
     await actualService.ensureReady(config);
     const months = Math.min(Math.max(parseInt(req.query.months, 10) || 12, 3), 24);
-    const history = await actualService.getNetWorthHistory({ liabilityAccountIds: config.liabilityAccountIds || [], months });
-    res.json({ history });
+    const [history, savings] = await Promise.all([
+      actualService.getNetWorthHistory({ liabilityAccountIds: config.liabilityAccountIds || [], months }),
+      actualService.getSavingsOverTime({ months })
+    ]);
+    res.json({ history, ...savings });
   } catch (err) {
     logger.error('Net worth request failed: ' + err.message);
     res.status(500).json({ error: 'Failed to compute net worth history.' });
-  }
-});
-
-router.get('/api/data/transactions/export', async (req, res) => {
-  const config = requireActualConfigured(req, res);
-  if (!config) return;
-  try {
-    await actualService.ensureReady(config);
-
-    const filters = {
-      accountId: parseIdList(req.query.accountId),
-      categoryId: parseIdList(req.query.categoryId),
-      startDate: req.query.startDate || undefined,
-      endDate: req.query.endDate || undefined,
-      search: req.query.search || undefined
-    };
-
-    const sort = parseSort(req.query.sort);
-    const [transactions, accounts, categories] = await Promise.all([
-      actualService.queryAllTransactions(filters, { sort }),
-      actualService.getAccounts({ includeClosed: true }),
-      actualService.getCategories()
-    ]);
-    const accountName = Object.fromEntries(accounts.map(a => [a.id, a.name]));
-    const categoryName = Object.fromEntries(categories.map(c => [c.id, c.name]));
-
-    const rows = [['Date', 'Account', 'Category', 'Payee', 'Amount']];
-    for (const t of transactions) {
-      rows.push([
-        t.date,
-        accountName[t.account] || 'Unknown',
-        categoryName[t.category] || '',
-        t.payee_name || '',
-        (t.amount / 100).toFixed(2)
-      ]);
-    }
-    const csv = rows.map(row => row.map(csvEscape).join(',')).join('\n');
-
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename="transactions.csv"');
-    res.send(csv);
-  } catch (err) {
-    logger.error('CSV export failed: ' + err.message);
-    res.status(500).json({ error: 'Failed to export transactions.' });
   }
 });
 
