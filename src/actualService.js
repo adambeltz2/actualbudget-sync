@@ -1,15 +1,8 @@
 const api = require('@actual-app/api');
 const { q } = require('@actual-app/api');
 const { logger } = require('./logger');
-const {
-  buildSpendingInsights, buildBalanceProjection, buildBudgetCalibration,
-  requiredMonthlyContribution, buildNeedSchedule, buildContributionSeries, projectFutureValue, projectFutureValueWithStop, computeNetWorthPace
-} = require('./insights');
+const { buildSpendingInsights, buildBalanceProjection, buildBudgetCalibration, monthsToReachTarget } = require('./insights');
 const { computeEmergencyFund, computeSavingsRate, computeDebtLoad, computeOverallScore, buildRecommendations, computeNetWorthBreakdown } = require('./financialHealth');
-const { buildCategoryDeltas } = require('./trends');
-const { ageInMonths, resolveSocialSecurityClaim, computeFireTargetAtAge, monthsToReachFireTarget } = require('./socialSecurity');
-const { simulateRetirement } = require('./monteCarlo');
-const { computeMonthBuckets, computeYearSummary } = require('./consciousSpending');
 const {
   computeSustainability, computeUnassignedSpend, computeCategoryGrid, computeYearOverYearTrends
 } = require('./budgetReview');
@@ -112,16 +105,6 @@ const SORT_ORDERS = {
   amount_asc: { amount: 'asc' }
 };
 
-async function queryTransactions({ limit = 50, offset = 0, sort = 'date_desc', ...filterArgs } = {}) {
-  let query = q('transactions').options({ splits: 'none' }).select('*');
-  for (const filter of buildTransactionFilters(filterArgs)) {
-    query = query.filter(filter);
-  }
-  query = query.orderBy(SORT_ORDERS[sort] || SORT_ORDERS.date_desc).limit(limit).offset(offset);
-  const [{ data }, payees] = await Promise.all([api.runQuery(query), getPayees()]);
-  return resolvePayeeNames(data, payees);
-}
-
 // Used by CSV export, which needs every matching transaction rather than one
 // page — pages through in batches instead of a single arbitrarily large
 // limit, so it keeps working correctly as a budget grows past whatever that
@@ -145,15 +128,6 @@ async function queryAllTransactions(filterArgs = {}, { sort = 'date_desc', pageS
 
   const payees = await getPayees();
   return resolvePayeeNames(all, payees);
-}
-
-async function countTransactions(filterArgs = {}) {
-  let query = q('transactions').options({ splits: 'none' });
-  for (const filter of buildTransactionFilters(filterArgs)) {
-    query = query.filter(filter);
-  }
-  const { data } = await api.runQuery(query.calculate({ $count: '*' }));
-  return data || 0;
 }
 
 async function getNetWorth() {
@@ -452,28 +426,6 @@ async function getMetricTransactions({ metric, month, range, startDate, endDate 
   return { transactions: rows, total, count: rows.length, startDate: startStr, endDate: endStr };
 }
 
-// FIRE ("Financial Independence, Retire Early") progress: what fraction of
-// your target nest egg (annual expenses × 100/withdrawal-rate — the
-// standard "4% rule" is withdrawalRatePct=4, i.e. a 25x multiple) your
-// current net worth represents, and how many months of compounding at your
-// current savings pace would close the gap. There's no way to derive a
-// FIRE target from Actual's data alone (it's a personal choice, not
-// something transactions can tell you), so annualExpenses is a user-set
-// override; left unset, it falls back to your trailing-12-month average
-// spend annualized, the same "use real history instead of a guess"
-// approach the rest of this app takes.
-// Social Security fields are all optional — a real SSA statement gives
-// three claiming ages (62, Full Retirement Age, and 70) each with their own
-// monthly benefit; ssClaimingChoice picks which one to actually plan
-// around. Left unfilled (no birthdate, or the chosen claim's benefit
-// amount missing), Social Security is ignored entirely and this behaves
-// exactly as it did before — a personal choice this app can't infer, same
-// as annualExpenses itself.
-//
-// Shared by getFireProgress (the Dashboard's lightweight FIRE widget) and
-// getRetirementModel (the fuller Retirement Modeling page) so both start
-// from the same net worth/income-spend/age/Social Security snapshot instead
-// of duplicating this fetch-and-derive logic.
 // Trailing N full calendar months (not including the current, still-in-
 // progress one) of income/spend, averaged — the "typical pace" baseline
 // used both for FIRE's auto-expenses fallback and the Monthly Summary
@@ -493,398 +445,40 @@ async function getTrailingAverageIncomeSpend({ months = 12 } = {}) {
   return { avgMonthlyIncome, avgMonthlySpend };
 }
 
-async function computeFireInputs({
-  fireAnnualExpenses, fireWithdrawalRatePct = 4, fireTaxRatePct = 0,
-  traditionalAccountIds = [], rothAccountIds = [], fireFilingStatus = 'single',
-  birthdate, ssClaimingChoice, ssAge62MonthlyBenefit, ssFraAgeYears, ssFraAgeMonths, ssFraMonthlyBenefit, ssAge70MonthlyBenefit
-} = {}) {
+// Dashboard's FIRE widget: the classic "4% rule" (a 4% withdrawal rate is
+// the familiar 25x-expenses multiple) against this app's own synced net
+// worth and trailing spending -- no tax, Social Security, or account-type
+// modeling. That fuller math (tax brackets, RMDs, Traditional/Roth
+// bucketing, Monte Carlo, a chosen target retirement age) used to live
+// here and on a dedicated Retirement Modeling/Monte Carlo page; it was
+// removed to keep this app focused on bank sync + budget tracking, with
+// that deeper modeling moving to a separate, dedicated app instead.
+async function getFireProgress({ fireAnnualExpenses, fireWithdrawalRatePct = 4, annualReturnRatePct = 7 } = {}) {
   const accounts = await getAccounts();
   const balances = await Promise.all(accounts.map(async a => ({ id: a.id, balance: await getAccountBalance(a.id) })));
   const netWorth = balances.reduce((sum, b) => sum + b.balance, 0);
-  // Independent of Financial Health's Investment tagging -- this is about
-  // tax TREATMENT (ordinary-income brackets + RMDs vs. tax-free vs. the
-  // legacy flat rate), not whether a balance counts toward the Net Worth
-  // Breakdown's "invested" bucket. An account can be both.
-  const traditionalBalance = balances.filter(b => traditionalAccountIds.includes(b.id)).reduce((sum, b) => sum + b.balance, 0);
-  const rothBalance = balances.filter(b => rothAccountIds.includes(b.id)).reduce((sum, b) => sum + b.balance, 0);
-  const taxBuckets = { traditionalBalance, rothBalance, netWorth, filingStatus: fireFilingStatus };
 
   const { avgMonthlyIncome, avgMonthlySpend } = await getTrailingAverageIncomeSpend({ months: 12 });
-
   const autoAnnualExpenses = avgMonthlySpend * 12;
   const annualExpenses = fireAnnualExpenses > 0 ? fireAnnualExpenses : autoAnnualExpenses;
-
-  const currentAgeMonths = birthdate ? ageInMonths(birthdate) : null;
-  const birthYear = birthdate ? new Date(birthdate).getFullYear() : null;
-  const socialSecurity = currentAgeMonths !== null
-    ? resolveSocialSecurityClaim({
-      claimingChoice: ssClaimingChoice,
-      age62MonthlyBenefit: ssAge62MonthlyBenefit,
-      fraAgeYears: ssFraAgeYears, fraAgeMonths: ssFraAgeMonths, fraMonthlyBenefit: ssFraMonthlyBenefit,
-      age70MonthlyBenefit: ssAge70MonthlyBenefit
-    })
-    : null;
-
-  const fireNumber = computeFireTargetAtAge({
-    ageMonths: currentAgeMonths ?? 0, annualExpenses, withdrawalRatePct: fireWithdrawalRatePct, socialSecurity,
-    taxRatePct: fireTaxRatePct, taxBuckets
-  });
-  const pctReached = fireNumber > 0 ? Math.min((netWorth / fireNumber) * 100, 100) : 0;
   const monthlyContribution = avgMonthlyIncome - avgMonthlySpend;
 
-  return {
-    netWorth, annualExpenses, autoAnnualExpenses, currentAgeMonths, birthYear, socialSecurity, fireNumber, pctReached, monthlyContribution,
-    traditionalBalance, rothBalance, fireFilingStatus
-  };
-}
+  const fireNumber = annualExpenses * (100 / fireWithdrawalRatePct);
+  const pctReached = fireNumber > 0 ? Math.min((netWorth / fireNumber) * 100, 100) : 0;
 
-async function getFireProgress({
-  fireAnnualExpenses, fireWithdrawalRatePct = 4, fireTaxRatePct = 0, annualReturnRatePct = 7,
-  traditionalAccountIds = [], rothAccountIds = [], fireFilingStatus = 'single',
-  birthdate, ssClaimingChoice, ssAge62MonthlyBenefit, ssFraAgeYears, ssFraAgeMonths, ssFraMonthlyBenefit, ssAge70MonthlyBenefit,
-  targetRetirementAge
-} = {}) {
-  const {
-    netWorth, annualExpenses, autoAnnualExpenses, currentAgeMonths, socialSecurity, fireNumber, pctReached, monthlyContribution,
-    traditionalBalance, rothBalance
-  } = await computeFireInputs({
-    fireAnnualExpenses, fireWithdrawalRatePct, fireTaxRatePct, traditionalAccountIds, rothAccountIds, fireFilingStatus,
-    birthdate, ssClaimingChoice, ssAge62MonthlyBenefit, ssFraAgeYears, ssFraAgeMonths, ssFraMonthlyBenefit, ssAge70MonthlyBenefit
+  const monthsToFI = monthsToReachTarget({
+    currentBalance: netWorth, monthlyContribution, annualReturnRate: annualReturnRatePct / 100, target: fireNumber
   });
-  const taxBuckets = { traditionalBalance, rothBalance, netWorth, filingStatus: fireFilingStatus };
-
-  const monthsToFI = monthsToReachFireTarget({
-    currentBalance: netWorth, monthlyContribution, annualReturnRate: annualReturnRatePct / 100,
-    annualExpenses, withdrawalRatePct: fireWithdrawalRatePct, currentAgeMonths, socialSecurity, taxRatePct: fireTaxRatePct, taxBuckets
-  });
-
-  // "Actions needed to hit targets": rather than just projecting forward
-  // from the current savings pace (yearsToFI above), this solves backward
-  // from a chosen target retirement age for the monthly contribution that
-  // would get there — then compares it to what's actually being saved
-  // today, so a shortfall reads as a concrete dollar amount to save more
-  // (or spend less) instead of just a discouraging FIRE Number.
-  // computeFireTargetAtAge is reused at the target age (not today's age) so
-  // a still-narrowing Social Security bridge is accounted for the same way
-  // the forward projection already does.
-  let targetRetirement = null;
-  if (currentAgeMonths !== null && targetRetirementAge > 0) {
-    const targetAgeMonths = targetRetirementAge * 12;
-    const monthsToTarget = targetAgeMonths - currentAgeMonths;
-    if (monthsToTarget <= 0) {
-      targetRetirement = { targetAge: targetRetirementAge, alreadyPassed: true };
-    } else {
-      const targetFireNumber = computeFireTargetAtAge({
-        ageMonths: targetAgeMonths, annualExpenses, withdrawalRatePct: fireWithdrawalRatePct, socialSecurity, taxRatePct: fireTaxRatePct, taxBuckets
-      });
-      const required = requiredMonthlyContribution({
-        currentBalance: netWorth, targetValue: targetFireNumber, annualReturnRate: annualReturnRatePct / 100, months: monthsToTarget
-      });
-      targetRetirement = {
-        targetAge: targetRetirementAge,
-        targetFireNumber,
-        monthsToTarget,
-        requiredMonthlyContribution: required,
-        actualMonthlyContribution: monthlyContribution,
-        gap: required - monthlyContribution,
-        onTrack: required <= monthlyContribution
-      };
-    }
-  }
 
   return {
     netWorth, fireNumber, annualExpenses, autoAnnualExpenses,
     usesCustomExpenses: fireAnnualExpenses > 0,
     fireWithdrawalRatePct, pctReached, monthlyContribution,
     yearsToFI: monthsToFI === null ? null : Math.floor(monthsToFI / 12),
-    monthsRemainderToFI: monthsToFI === null ? null : monthsToFI % 12,
-    // The age you'd actually be when FI is reached, not just how long it
-    // takes from today -- needs a birthdate (to know today's age in months)
-    // AND a reachable target (monthsToFI isn't null) to mean anything.
-    ageAtFI: (currentAgeMonths !== null && monthsToFI !== null)
-      ? { years: Math.floor((currentAgeMonths + monthsToFI) / 12), months: (currentAgeMonths + monthsToFI) % 12 }
-      : null,
-    socialSecurity: socialSecurity ? {
-      claimAgeMonths: socialSecurity.claimAgeMonths,
-      annualBenefit: socialSecurity.annualBenefit,
-      yearsUntilEligible: Math.max(socialSecurity.claimAgeMonths - currentAgeMonths, 0) / 12
-    } : null,
-    hasBirthdate: currentAgeMonths !== null,
-    targetRetirement
+    monthsRemainderToFI: monthsToFI === null ? null : monthsToFI % 12
   };
 }
 
-// The Retirement Modeling page's data: the same target-age goal-seek as
-// getFireProgress's targetRetirement, but paired with a chosen (or
-// default-to-actual) monthly contribution scenario — the year-by-year
-// contribution/interest breakdown behind the page's bar chart
-// (buildContributionSeries), the stat tiles it feeds, and a side-by-side
-// comparison against staying on the current pace unchanged. Kept separate
-// from getFireProgress (still used by the Dashboard's lightweight FIRE
-// widget) so that widget's request doesn't pay for computing a chart series
-// and comparison it doesn't render.
-async function getRetirementModel({
-  targetRetirementAge, modeledMonthlyContribution, contributionStopAge, fireAnnualExpenses, fireWithdrawalRatePct = 4, fireTaxRatePct = 0,
-  traditionalAccountIds = [], rothAccountIds = [], fireFilingStatus = 'single',
-  annualReturnRatePct = 7,
-  birthdate, ssClaimingChoice, ssAge62MonthlyBenefit, ssFraAgeYears, ssFraAgeMonths, ssFraMonthlyBenefit, ssAge70MonthlyBenefit
-} = {}) {
-  const [
-    {
-      netWorth, annualExpenses, autoAnnualExpenses, currentAgeMonths, socialSecurity, fireNumber, pctReached, monthlyContribution,
-      traditionalBalance, rothBalance
-    },
-    netWorthHistory
-  ] = await Promise.all([
-    computeFireInputs({
-      fireAnnualExpenses, fireWithdrawalRatePct, fireTaxRatePct, traditionalAccountIds, rothAccountIds, fireFilingStatus,
-      birthdate, ssClaimingChoice, ssAge62MonthlyBenefit, ssFraAgeYears, ssFraAgeMonths, ssFraMonthlyBenefit, ssAge70MonthlyBenefit
-    }),
-    // For the Pace Check below -- the oldest point in a trailing-12-month
-    // reconstruction approximates "net worth a year ago" closely enough for
-    // a year-over-year comparison, the same approximation getFinancialHealthHistory
-    // already makes elsewhere.
-    getMonthlyBalanceHistory({ months: 12 })
-  ]);
-  const netWorthYearAgo = netWorthHistory.length > 0 ? netWorthHistory[0].balance : null;
-  const taxBuckets = { traditionalBalance, rothBalance, netWorth, filingStatus: fireFilingStatus };
-
-  const monthsToFI = monthsToReachFireTarget({
-    currentBalance: netWorth, monthlyContribution, annualReturnRate: annualReturnRatePct / 100,
-    annualExpenses, withdrawalRatePct: fireWithdrawalRatePct, currentAgeMonths, socialSecurity, taxRatePct: fireTaxRatePct, taxBuckets
-  });
-
-  const base = {
-    netWorth, fireNumber, annualExpenses, autoAnnualExpenses,
-    usesCustomExpenses: fireAnnualExpenses > 0,
-    fireWithdrawalRatePct, pctReached, monthlyContribution,
-    yearsToFI: monthsToFI === null ? null : Math.floor(monthsToFI / 12),
-    monthsRemainderToFI: monthsToFI === null ? null : monthsToFI % 12,
-    // Same as getFireProgress's ageAtFI -- the age you'd actually be when FI
-    // is reached, not just how long it takes from today.
-    ageAtFI: (currentAgeMonths !== null && monthsToFI !== null)
-      ? { years: Math.floor((currentAgeMonths + monthsToFI) / 12), months: (currentAgeMonths + monthsToFI) % 12 }
-      : null,
-    hasBirthdate: currentAgeMonths !== null,
-    // The FIRE Number above is always computed at TODAY's age — with Social
-    // Security configured, a target at a different (older) age can be a
-    // meaningfully different dollar amount, since less of it needs to be
-    // self-funded once benefits have started. Surfaced here so the page can
-    // explain that explicitly rather than leaving two differently-scoped
-    // FIRE Numbers to be silently compared against each other.
-    socialSecurity: socialSecurity ? {
-      claimAgeMonths: socialSecurity.claimAgeMonths,
-      annualBenefit: socialSecurity.annualBenefit
-    } : null
-  };
-
-  if (currentAgeMonths === null || !(targetRetirementAge > 0)) {
-    return { ...base, scenario: null };
-  }
-
-  const targetAgeMonths = targetRetirementAge * 12;
-  const monthsToTarget = targetAgeMonths - currentAgeMonths;
-  if (monthsToTarget <= 0) {
-    return { ...base, scenario: { targetAge: targetRetirementAge, alreadyPassed: true } };
-  }
-
-  const annualReturnRate = annualReturnRatePct / 100;
-  const targetFireNumber = computeFireTargetAtAge({
-    ageMonths: targetAgeMonths, annualExpenses, withdrawalRatePct: fireWithdrawalRatePct, socialSecurity, taxRatePct: fireTaxRatePct, taxBuckets
-  });
-  const required = requiredMonthlyContribution({
-    currentBalance: netWorth, targetValue: targetFireNumber, annualReturnRate, months: monthsToTarget
-  });
-  // Defaults to the actual current pace so a scenario nobody has touched yet
-  // just reflects reality, same convention as getFireProgress's targetRetirement.
-  const modeled = modeledMonthlyContribution != null ? modeledMonthlyContribution : monthlyContribution;
-
-  // A "what if I stop contributing at age X" what-if, layered on top of the
-  // modeled pace above rather than replacing it -- requiredMonthlyContribution
-  // still answers "what constant pace gets me there," this answers "does my
-  // modeled pace, stopped early, still get me there." null/unset means
-  // "never stop" (Infinity months), unchanged from before this existed.
-  const contributionStopMonths = contributionStopAge > 0
-    ? Math.max(0, contributionStopAge * 12 - currentAgeMonths)
-    : Infinity;
-
-  const projectedBalanceAtTarget = projectFutureValueWithStop({
-    presentValue: netWorth, monthlyContribution: modeled, contributionStopMonths, annualReturnRate, months: monthsToTarget
-  });
-  const totalContributions = modeled * Math.min(contributionStopMonths, monthsToTarget);
-  const interestEarned = projectedBalanceAtTarget - netWorth - totalContributions;
-  const currentPaceProjectedBalanceAtTarget = projectFutureValue({
-    presentValue: netWorth, monthlyContribution, annualReturnRate, months: monthsToTarget
-  });
-  const yearlySeries = buildContributionSeries({
-    currentBalance: netWorth, monthlyContribution: modeled, annualReturnRate, totalMonths: monthsToTarget, contributionStopMonths
-  }).map(point => ({ ...point, age: (currentAgeMonths + point.months) / 12 }));
-
-  // Year-by-year version of the single requiredMonthlyContribution figure:
-  // "how much balance did I need to have at THIS age, given the modeled
-  // contribution schedule between now and the target" -- paired with the
-  // actual projected balance at that same age (yearlySeries' own balance,
-  // reused rather than recomputed) so progress can be checked against it at
-  // any point along the way, not just compared once at the very end.
-  const needScheduleRaw = buildNeedSchedule({
-    targetValue: targetFireNumber, monthlyContribution: modeled, annualReturnRate, totalMonths: monthsToTarget, contributionStopMonths
-  });
-  const needSchedule = needScheduleRaw.map((point, i) => {
-    const projected = yearlySeries[i].balance;
-    return {
-      months: point.months, age: (currentAgeMonths + point.months) / 12,
-      need: point.need, projected, aheadBehind: projected - point.need
-    };
-  });
-  const aheadBehindToday = netWorth - needSchedule[0].need;
-
-  // Independent of any contribution assumption (measured or modeled):
-  // compares how much net worth actually grew over the trailing 12 months
-  // against how much it needed to grow to stay on the requiredMonthlyContribution
-  // trajectory. Net worth already nets out contributions and market returns
-  // together, so this sidesteps the whole "can we see payroll-deducted or
-  // off-budget contributions" problem the measured monthlyContribution above
-  // can't avoid.
-  const netWorthPace = netWorthYearAgo === null ? null : computeNetWorthPace({
-    netWorthNow: netWorth, netWorthYearAgo, requiredMonthlyContribution: required, annualReturnRate
-  });
-
-  return {
-    ...base,
-    scenario: {
-      targetAge: targetRetirementAge, targetFireNumber, monthsToTarget,
-      requiredMonthlyContribution: required, actualMonthlyContribution: monthlyContribution,
-      gap: required - monthlyContribution, onTrackAtActualPace: required <= monthlyContribution,
-      modeledMonthlyContribution: modeled, contributionStopAge: contributionStopAge > 0 ? contributionStopAge : null,
-      projectedBalanceAtTarget, totalContributions, interestEarned,
-      reachesTargetAtModeledPace: projectedBalanceAtTarget >= targetFireNumber,
-      currentPaceProjectedBalanceAtTarget, yearlySeries, netWorthPace,
-      needSchedule, aheadBehindToday
-    }
-  };
-}
-
-// The Monte Carlo page's data: a real per-path simulation (src/monteCarlo.js)
-// seeded with the same real inputs (net worth, age, Social Security, current
-// savings pace) as getFireProgress/getRetirementModel above, plus the
-// scenario knobs the page exposes. Unlike those two (which goal-seek a
-// single required contribution), this runs the actual random-walk
-// simulation and returns full percentile bands by age.
-async function getMonteCarloProjection({
-  retireAge, allocation = 'moderate', inflationPct = 3.0, withdrawalRatePct = 3.8,
-  includeSocialSecurity = false, annualContribution = null, contributionStopAge = null,
-  glidepath = false, pensionMonthly = 0, oneTimeExpense = 0, survivor = false, paths = 2000,
-  fireAnnualExpenses, fireWithdrawalRatePct = 4, fireTaxRatePct = 0,
-  traditionalAccountIds = [], rothAccountIds = [], fireFilingStatus = 'single',
-  birthdate, ssClaimingChoice, ssAge62MonthlyBenefit, ssFraAgeYears, ssFraAgeMonths, ssFraMonthlyBenefit, ssAge70MonthlyBenefit
-} = {}) {
-  const { netWorth, annualExpenses, currentAgeMonths, birthYear, socialSecurity, monthlyContribution, traditionalBalance, rothBalance } =
-    await computeFireInputs({
-      fireAnnualExpenses, fireWithdrawalRatePct, traditionalAccountIds, rothAccountIds, fireFilingStatus,
-      birthdate, ssClaimingChoice, ssAge62MonthlyBenefit, ssFraAgeYears, ssFraAgeMonths, ssFraMonthlyBenefit, ssAge70MonthlyBenefit
-    });
-
-  if (currentAgeMonths === null) {
-    return { hasBirthdate: false, netWorth, result: null };
-  }
-  const currentAge = Math.floor(currentAgeMonths / 12);
-  const resolvedRetireAge = retireAge > currentAge ? retireAge : currentAge + 1;
-  // A configured annual contribution scenario overrides the real current
-  // pace; a negative actual pace (spending more than earned) floors at 0
-  // rather than draining the simulation from year one.
-  const resolvedContribution = annualContribution != null ? annualContribution : Math.max(0, monthlyContribution * 12);
-
-  const sharedOpts = {
-    startBalance: netWorth, currentAge, retireAge: resolvedRetireAge, annualContribution: resolvedContribution,
-    contributionStopAge, allocation, inflationPct, includeSocialSecurity, socialSecurity, glidepath,
-    pensionMonthly, oneTimeExpense, survivor, taxRatePct: fireTaxRatePct,
-    traditionalBalance, rothBalance, filingStatus: fireFilingStatus, birthYear
-  };
-
-  // Your plan's spend need is driven by what you actually track spending
-  // (annualExpenses, same figure the FIRE Number uses) rather than a
-  // withdrawal-rate share of whatever balance the simulation happens to
-  // reach -- see annualExpenses's own doc comment in monteCarlo.js.
-  const result = simulateRetirement({ ...sharedOpts, annualExpenses, withdrawalRatePct, paths });
-
-  // "Probability of Success by Withdrawal Rate" deliberately answers a
-  // different question than `result` above: "what if I spent a classic
-  // safe-withdrawal-rate share of my balance instead of my real tracked
-  // spending" -- so every grid cell forces annualExpenses: 0 regardless of
-  // whether the main result is using it, including the cell matching the
-  // main withdrawalRatePct (which can no longer just reuse result.successPct,
-  // since that figure may reflect annualExpenses instead of this rate).
-  // The stress test keeps the main result's real spend-need mode, since
-  // it's asking "my actual plan, but with a bad start" not an alternate
-  // framing.
-  const gridPaths = Math.min(paths, 1000);
-  const RATE_GRID = [3.0, 3.8, 4.0, 4.5];
-  const rateGrid = RATE_GRID.map(rate => ({
-    withdrawalRatePct: rate,
-    successPct: simulateRetirement({ ...sharedOpts, annualExpenses: 0, withdrawalRatePct: rate, paths: gridPaths }).successPct
-  }));
-  const stressTest = simulateRetirement({ ...sharedOpts, annualExpenses, withdrawalRatePct, paths: gridPaths, stressFirstYears: 5 });
-
-  return {
-    hasBirthdate: true,
-    netWorth,
-    currentAge,
-    monthlyContribution,
-    socialSecurity: socialSecurity ? { claimAgeMonths: socialSecurity.claimAgeMonths, annualBenefit: socialSecurity.annualBenefit } : null,
-    result,
-    rateGrid,
-    stressTest: { successPct: stressTest.successPct }
-  };
-}
-
-const MONTE_CARLO_COMPARE_AGES = [55, 60, 63, 65, 70]; // Social Security's own key milestone dates (see socialSecurity.js)
-
-// The Monte Carlo page's "Compare Scenarios" table: success probability at
-// each milestone retirement age, with and without Social Security, holding
-// every other scenario knob at its current setting. Calls computeFireInputs
-// ONCE (it's the expensive part — several real Actual Budget API round
-// trips) and re-runs the cheap, pure-JS simulateRetirement 10 times against
-// that same snapshot, instead of re-fetching real data for every cell.
-async function getMonteCarloCompare({
-  allocation = 'moderate', inflationPct = 3.0, withdrawalRatePct = 3.8,
-  annualContribution = null, contributionStopAge = null, glidepath = false, pensionMonthly = 0, oneTimeExpense = 0, survivor = false,
-  paths = 1000,
-  fireAnnualExpenses, fireWithdrawalRatePct = 4, fireTaxRatePct = 0,
-  traditionalAccountIds = [], rothAccountIds = [], fireFilingStatus = 'single',
-  birthdate, ssClaimingChoice, ssAge62MonthlyBenefit, ssFraAgeYears, ssFraAgeMonths, ssFraMonthlyBenefit, ssAge70MonthlyBenefit
-} = {}) {
-  const { netWorth, annualExpenses, currentAgeMonths, birthYear, socialSecurity, monthlyContribution, traditionalBalance, rothBalance } =
-    await computeFireInputs({
-      fireAnnualExpenses, fireWithdrawalRatePct, traditionalAccountIds, rothAccountIds, fireFilingStatus,
-      birthdate, ssClaimingChoice, ssAge62MonthlyBenefit, ssFraAgeYears, ssFraAgeMonths, ssFraMonthlyBenefit, ssAge70MonthlyBenefit
-    });
-  if (currentAgeMonths === null) return { hasBirthdate: false, rows: [] };
-
-  const currentAge = Math.floor(currentAgeMonths / 12);
-  const resolvedContribution = annualContribution != null ? annualContribution : Math.max(0, monthlyContribution * 12);
-
-  const rows = MONTE_CARLO_COMPARE_AGES.filter(age => age > currentAge).map(age => {
-    const runFor = includeSocialSecurity => simulateRetirement({
-      startBalance: netWorth, currentAge, retireAge: age, annualContribution: resolvedContribution, contributionStopAge,
-      allocation, inflationPct, annualExpenses, withdrawalRatePct, taxRatePct: fireTaxRatePct, includeSocialSecurity, socialSecurity,
-      glidepath, pensionMonthly, oneTimeExpense, survivor, paths,
-      traditionalBalance, rothBalance, filingStatus: fireFilingStatus, birthYear
-    }).successPct;
-    return { age, withoutSS: runFor(false), withSS: socialSecurity ? runFor(true) : null };
-  });
-
-  return { hasBirthdate: true, rows };
-}
-
-// A Spotify-Wrapped-style year-in-review, inspired by actualbudget/wrapped
-// (a standalone tool that requires exporting and uploading your budget
-// file) — built as a live view against the already-synced data instead,
-// since this app is already connected. Income/expenses use the same
-// on-budget, category-type classification as getMetricTransactions, for
-// consistency with the rest of the app's numbers; the activity stats
-// (top payees, busiest day/month, the heatmap) intentionally use every
-// transaction in the year regardless of category or on-budget status,
-// since those describe real account activity, not the budget totals.
 async function getWrappedData({ year } = {}) {
   const y = year || new Date().getFullYear();
   const startStr = `${y}-01-01`;
@@ -971,39 +565,27 @@ async function getMonthlySavingsHistory({ months = 12 } = {}) {
   }));
 }
 
-// Everything the Trends page shows: a monthly savings history for the
-// chart, a year-over-year income/spend/net comparison (Jan 1 through
-// today's month/day, for both years, so it's apples-to-apples rather than
-// full-year-so-far vs a full prior year), and two ranked category-delta
-// lists (month-over-month, year-over-year) each capped to the categories
-// that actually moved the needle in dollars.
-async function getTrendsData({ months = 12 } = {}) {
+// Net Worth page's Net Savings Over Time section: a monthly savings
+// history for the chart, plus a year-over-year income/spend/net comparison
+// (Jan 1 through today's month/day, for both years, so it's apples-to-
+// apples rather than full-year-so-far vs. a full prior year). Used to also
+// serve the standalone Trends page's month-over-month/year-over-year
+// category-delta tables (buildCategoryDeltas, src/trends.js); that page and
+// those tables were removed as out of scope, only this savings-over-time
+// view survived, folded into the Net Worth page instead.
+async function getSavingsOverTime({ months = 12 } = {}) {
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
-
-  const thisMonthDate = new Date(now.getFullYear(), now.getMonth(), 1);
-  const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const thisMonthStr = `${thisMonthDate.getFullYear()}-${pad(thisMonthDate.getMonth() + 1)}`;
-  const lastMonthStr = `${lastMonthDate.getFullYear()}-${pad(lastMonthDate.getMonth() + 1)}`;
 
   const thisYearStart = `${now.getFullYear()}-01-01`;
   const thisYearEnd = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   const lastYearStart = `${now.getFullYear() - 1}-01-01`;
   const lastYearEnd = `${now.getFullYear() - 1}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
-  const [
-    monthlySavings,
-    thisYearTotals, lastYearTotals,
-    thisMonthCategories, lastMonthCategories,
-    thisYearCategories, lastYearCategories
-  ] = await Promise.all([
+  const [monthlySavings, thisYearTotals, lastYearTotals] = await Promise.all([
     getMonthlySavingsHistory({ months }),
     getIncomeVsSpend({ startDate: thisYearStart, endDate: thisYearEnd }),
-    getIncomeVsSpend({ startDate: lastYearStart, endDate: lastYearEnd }),
-    getSpendByCategory({ month: thisMonthStr }),
-    getSpendByCategory({ month: lastMonthStr }),
-    getSpendByCategory({ startDate: thisYearStart, endDate: thisYearEnd }),
-    getSpendByCategory({ startDate: lastYearStart, endDate: lastYearEnd })
+    getIncomeVsSpend({ startDate: lastYearStart, endDate: lastYearEnd })
   ]);
 
   return {
@@ -1011,9 +593,7 @@ async function getTrendsData({ months = 12 } = {}) {
     yearOverYear: {
       thisYear: { income: thisYearTotals.income, spend: thisYearTotals.spend, net: thisYearTotals.income - thisYearTotals.spend },
       lastYear: { income: lastYearTotals.income, spend: lastYearTotals.spend, net: lastYearTotals.income - lastYearTotals.spend }
-    },
-    monthOverMonthCategories: buildCategoryDeltas(thisMonthCategories, lastMonthCategories),
-    yearOverYearCategories: buildCategoryDeltas(thisYearCategories, lastYearCategories)
+    }
   };
 }
 
@@ -1160,52 +740,6 @@ async function getBudgetSummaryData() {
   const typicalMonthlyNet = avgMonthlyIncome - avgMonthlySpend;
 
   return { totalBalance, budgetVsActual, netSavingsThisMonth, typicalMonthlyNet };
-}
-
-// Resolves a month's take-home pay: the configured override when set,
-// otherwise that month's real income (same "auto, unless overridden"
-// convention fireAnnualExpenses already uses).
-async function resolveTakeHomePay({ month, takeHomePayOverride }) {
-  if (takeHomePayOverride > 0) return takeHomePayOverride;
-  const { income } = await getIncomeVsSpend({ month });
-  return income;
-}
-
-// The Conscious Spending Plan page's "This Month" data: one month's budget
-// classified into the four buckets (src/consciousSpending.js), against
-// that month's take-home pay. monthly401kContribution (dollars/month) covers
-// payroll-deducted contributions Actual never sees as a transaction — it's
-// added on top of the tracked take-home-pay figure (which is itself net of
-// that same withholding) and folded into the Investments bucket.
-async function getConsciousSpendingMonth({ month, categoryClassification = {}, takeHomePayOverride = null, monthly401kContribution = 0 } = {}) {
-  const targetMonth = month || currentMonthStr();
-  const [budgetVsActual, baseTakeHomePay] = await Promise.all([
-    getBudgetVsActual({ month: targetMonth }),
-    resolveTakeHomePay({ month: targetMonth, takeHomePayOverride })
-  ]);
-  const takeHomePay = baseTakeHomePay + (monthly401kContribution || 0);
-  return { month: targetMonth, ...computeMonthBuckets(budgetVsActual, categoryClassification, takeHomePay, monthly401kContribution) };
-}
-
-// The Year View: every calendar month in `year` that actually has budget
-// data (skips months before Actual was set up and any not yet reached),
-// each run through the same computeMonthBuckets, plus a year average per
-// bucket (src/consciousSpending.js's computeYearSummary). The same flat
-// monthly401kContribution applies to every month — no attempt to detect
-// when the year's IRS contribution limit was hit and payroll deductions
-// stopped, which would overstate Investments for whichever months that's
-// true; deliberately simpler than tracking that, see backlog.md.
-async function getConsciousSpendingYear({ year, categoryClassification = {}, takeHomePayOverride = null, monthly401kContribution = 0 } = {}) {
-  const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
-  const perMonth = await Promise.all(months.map(async m => {
-    const budgetVsActual = await getBudgetVsActual({ month: m });
-    if (budgetVsActual.length === 0) return null; // no budget data for this month
-    const baseTakeHomePay = await resolveTakeHomePay({ month: m, takeHomePayOverride });
-    const takeHomePay = baseTakeHomePay + (monthly401kContribution || 0);
-    return { month: m, ...computeMonthBuckets(budgetVsActual, categoryClassification, takeHomePay, monthly401kContribution) };
-  }));
-  const monthResults = perMonth.filter(Boolean);
-  return { year, months: monthResults, yearSummary: computeYearSummary(monthResults) };
 }
 
 // Per-category monthly spend for the last `months` calendar months (oldest
@@ -1712,12 +1246,12 @@ async function getBankSyncStatuses() {
 
 module.exports = {
   ensureReady, refreshBudget, getAccounts, getAccountBalance,
-  getTransactionsForAccount, getCategories, getCategoryGroups, getPayees, queryTransactions, queryAllTransactions,
-  countTransactions, getNetWorth, getSpendByCategory, getUncategorizedTransactions, getBalanceTrend,
+  getTransactionsForAccount, getCategories, getCategoryGroups, getPayees, queryAllTransactions,
+  getNetWorth, getSpendByCategory, getUncategorizedTransactions, getBalanceTrend,
   getBudgetMonths, getIncomeVsSpend, getRecentIncomeVsSpend, getIncomeVsSpendYTD, getBudgetVsActual,
   getCategorySpendTrend, getMonthlyBalanceHistory, getFinancialInsights, getBudgetCalibration, getFinancialHealthData, getFinancialHealthHistory,
-  getMetricTransactions, getFireProgress, getRetirementModel, getMonteCarloProjection, getMonteCarloCompare, getBudgetSummaryData,
-  getConsciousSpendingMonth, getConsciousSpendingYear, getWrappedData, getMonthlySavingsHistory, getTrendsData, getNetWorthHistory,
+  getMetricTransactions, getFireProgress, getBudgetSummaryData,
+  getWrappedData, getMonthlySavingsHistory, getSavingsOverTime, getNetWorthHistory,
   getBudgetReviewData, getBudgetReviewTrends, getBudgetTemplates, setCategoryTemplate,
   getCategoryTemplateAmount, applyCategoryTemplate,
   testConnection,

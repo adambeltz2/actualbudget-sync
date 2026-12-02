@@ -35,32 +35,15 @@ function defaultConfig() {
     insightsAnnualReturnPct: 7,
     insightsLookback: '6',
     emergencyFundAccountIds: [], investmentAccountIds: [], liabilityAccountIds: [], financialHealthTargetMonths: 6, financialHealthTargetSavingsPct: 20,
-    // Independent of the classification above -- an account's tax
-    // treatment for retirement-withdrawal modeling. Untagged accounts
-    // (the default for everyone, including before this existed) keep the
-    // simpler flat fireTaxRatePct treatment; a tagged traditional account's
-    // withdrawals (including RMDs) go through real marginal tax brackets
-    // instead, and a tagged Roth account's withdrawals are untaxed.
-    traditionalAccountIds: [], rothAccountIds: [], fireFilingStatus: 'single',
-    fireAnnualExpenses: null, fireWithdrawalRatePct: 4, fireTaxRatePct: 0,
-    // Conscious Spending Plan (Fixed Costs/Investments/Savings/Guilt-Free,
-    // from I Will Teach You to Be Rich): categoryClassification maps each
-    // budget category id to one of those four buckets, same
-    // one-time-setup pattern as Account Classification's id arrays above.
-    // takeHomePayOverride defaults to null, meaning "use the actual month's
-    // real income" — same auto-unless-overridden convention as fireAnnualExpenses.
-    // monthly401kContribution covers payroll-deducted contributions (401(k)/
-    // employer plan) that never post as a tracked transaction at all — set
-    // directly on the Conscious Spending page itself, not here in Settings,
-    // since it only affects that one page's math.
-    categoryClassification: {}, takeHomePayOverride: null, monthly401kContribution: null,
+    // Dashboard's FIRE widget: the classic "4% rule" only -- no tax,
+    // Social Security, or account-type modeling (that fuller math moved to
+    // a separate app; see backlog.md).
+    fireAnnualExpenses: null, fireWithdrawalRatePct: 4,
     // Budget Review's "Planned" column — a per-category monthly figure you're
     // trying out, set directly on that page. Purely a planning aid stored
     // here for convenience across visits; it's never written back to Actual
     // Budget's own category budgets.
     plannedBudget: {},
-    fireBirthdate: '', fireTargetRetirementAge: null, ssClaimingChoice: '', ssAge62MonthlyBenefit: null,
-    ssFraAgeYears: 67, ssFraAgeMonths: 0, ssFraMonthlyBenefit: null, ssAge70MonthlyBenefit: null,
     emailSections: { balances: true, transactions: true, budgetVsActual: true },
     lastSyncAt: null, lastSyncStatus: null, lastSyncError: null, lastSyncAccountErrors: [],
     webhookEnabled: false, webhookPlatform: 'discord', webhookUrl: ''

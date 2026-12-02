@@ -57,6 +57,8 @@
     }
     .statGrid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px; }
     @media (max-width: 700px) { .statGrid { grid-template-columns: 1fr; } }
+    .yoyGrid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px; }
+    @media (max-width: 700px) { .yoyGrid { grid-template-columns: 1fr; } }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -70,13 +72,9 @@
       <div style="display:flex; gap:10px; flex-wrap:wrap;">
         <button id="themeToggleBtn" title="Toggle dark mode" class="btn btn-ghost">🌙</button>
         <a href="/" class="btn btn-ghost">Dashboard</a>
-        <a href="/explorer.html" class="btn btn-ghost">Data Explorer</a>
-        <a href="/trends.html" class="btn btn-ghost">📈 Trends</a>
-        <a href="/retirement.html" class="btn btn-ghost">🎯 Retirement Modeling</a>
-        <a href="/monte-carlo.html" class="btn btn-ghost">🎲 Monte Carlo</a>
-        <a href="/conscious-spending.html" class="btn btn-ghost">🧭 Conscious Spending</a>
         <a href="/budget-review.html" class="btn btn-ghost">📋 Budget Review</a>
         <a href="/budget-templates.html" class="btn btn-ghost">🧩 Budget Templates</a>
+        <a href="/wrapped.html" class="btn btn-ghost">🎉 Wrapped</a>
         <a href="/settings.html" class="btn btn-ghost">⚙ Settings</a>
         <button id="logoutBtn" class="btn btn-ghost">Logout</button>
       </div>
@@ -117,6 +115,31 @@
           </div>
         </div>
       </div>
+
+      <div class="card">
+        <div class="label-caps" style="margin-bottom:6px;">Net Savings Over Time</div>
+        <p style="font-size:12.5px; color:var(--text-muted); margin:0 0 16px;">Income minus spend for each month — green means you saved that month, red means you spent more than you earned.</p>
+        <div style="position:relative; height:220px;"><canvas id="savingsChart"></canvas></div>
+
+        <div class="yoyGrid" style="margin-top:24px; padding-top:20px; border-top:1px solid var(--border);">
+          <div class="card-soft" style="padding:14px 16px;">
+            <div class="label-caps" style="margin-bottom:6px;">Income YTD</div>
+            <div id="yoyIncomeThis" class="num" style="font-size:18px; font-weight:800;">—</div>
+            <div id="yoyIncomeDelta" style="font-size:12px; color:var(--text-muted); margin-top:2px;"></div>
+          </div>
+          <div class="card-soft" style="padding:14px 16px;">
+            <div class="label-caps" style="margin-bottom:6px;">Spend YTD</div>
+            <div id="yoySpendThis" class="num" style="font-size:18px; font-weight:800;">—</div>
+            <div id="yoySpendDelta" style="font-size:12px; color:var(--text-muted); margin-top:2px;"></div>
+          </div>
+          <div class="card-soft" style="padding:14px 16px;">
+            <div class="label-caps" style="margin-bottom:6px;">Net Saved YTD</div>
+            <div id="yoyNetThis" class="num" style="font-size:18px; font-weight:800;">—</div>
+            <div id="yoyNetDelta" style="font-size:12px; color:var(--text-muted); margin-top:2px;"></div>
+          </div>
+        </div>
+        <p style="font-size:11.5px; color:var(--text-muted); margin:10px 0 0;">Compares January 1 through today against the same period last year, so it's an apples-to-apples comparison rather than a full year vs. a partial one.</p>
+      </div>
     </div>
 
     <footer style="display:flex; align-items:center; justify-content:center; gap:14px; font-size:12px; color:var(--text-muted); margin-top:28px; padding-top:20px; border-top:1px solid var(--border);">
@@ -136,6 +159,74 @@
     function monthLabel(monthStr) {
       const [y, m] = monthStr.split('-');
       return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+    }
+
+    // Least-squares fit against a 0-based month index, so slope is directly
+    // "average change per month" — same approach as insights.js's linearRegression,
+    // reimplemented here since this page has no access to server-side modules.
+    function trendLine(values) {
+      const n = values.length;
+      if (n < 2) return values.map(() => values[0] || 0);
+      const meanX = (n - 1) / 2;
+      const meanY = values.reduce((s, v) => s + v, 0) / n;
+      let numerator = 0, denominator = 0;
+      values.forEach((v, x) => { numerator += (x - meanX) * (v - meanY); denominator += (x - meanX) ** 2; });
+      const slope = denominator === 0 ? 0 : numerator / denominator;
+      const intercept = meanY - slope * meanX;
+      return values.map((_, x) => slope * x + intercept);
+    }
+
+    let savingsChart = null;
+    function renderSavingsChart(monthlySavings) {
+      const ctx = document.getElementById('savingsChart');
+      if (savingsChart) savingsChart.destroy();
+      const netValues = monthlySavings.map(m => m.net);
+      savingsChart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: monthlySavings.map(m => monthLabel(m.month)),
+          datasets: [
+            {
+              label: 'Net Savings',
+              data: netValues,
+              backgroundColor: netValues.map(v => v >= 0 ? '#0EA894' : '#C4573F'),
+              borderRadius: 4,
+              order: 2
+            },
+            {
+              type: 'line',
+              label: 'Trend',
+              data: trendLine(netValues),
+              borderColor: '#9CA3AF',
+              borderWidth: 2,
+              borderDash: [6, 4],
+              pointRadius: 0,
+              tension: 0,
+              fill: false,
+              order: 1
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: { callbacks: { label: (item) => `${item.dataset.label}: ${formatCurrency(item.raw)}` } }
+          },
+          scales: { y: { ticks: { callback: (v) => formatCurrency(v) } } }
+        }
+      });
+    }
+
+    function renderYoyDelta(elementId, current, prior, { lowerIsBetter = false } = {}) {
+      const el = document.getElementById(elementId);
+      if (prior === 0) { el.innerText = 'No data last year'; return; }
+      const delta = current - prior;
+      const pct = Math.round((delta / Math.abs(prior)) * 100);
+      const improved = lowerIsBetter ? delta < 0 : delta > 0;
+      const arrow = delta === 0 ? '' : (delta > 0 ? '▲' : '▼');
+      el.innerHTML = `<span style="color:${improved ? 'var(--positive)' : (delta === 0 ? 'var(--text-muted)' : 'var(--negative)')};">${arrow} ${formatCurrency(Math.abs(delta))} (${Math.abs(pct)}%)</span> vs last year`;
     }
 
     let netWorthChart = null;
@@ -196,6 +287,17 @@
       const arrow = delta === 0 ? '' : (delta > 0 ? '▲' : '▼');
       const color = delta > 0 ? 'var(--positive)' : (delta < 0 ? 'var(--negative)' : 'var(--text-muted)');
       changeEl.innerHTML = `<span style="color:${color};">${arrow} ${formatCurrency(Math.abs(delta))}</span> over ${months} months`;
+
+      if (data.monthlySavings) renderSavingsChart(data.monthlySavings);
+      if (data.yearOverYear) {
+        const { thisYear, lastYear } = data.yearOverYear;
+        document.getElementById('yoyIncomeThis').innerText = formatCurrency(thisYear.income);
+        document.getElementById('yoySpendThis').innerText = formatCurrency(thisYear.spend);
+        document.getElementById('yoyNetThis').innerText = formatCurrency(thisYear.net);
+        renderYoyDelta('yoyIncomeDelta', thisYear.income, lastYear.income);
+        renderYoyDelta('yoySpendDelta', thisYear.spend, lastYear.spend, { lowerIsBetter: true });
+        renderYoyDelta('yoyNetDelta', thisYear.net, lastYear.net);
+      }
     }
 
     document.getElementById('lookbackSelect').addEventListener('change', loadNetWorth);
