@@ -493,7 +493,7 @@
         <div class="field-group"><label>Starting</label><input type="date" id="f_starting"></div>`,
       by: () => `
         <div class="field-row">
-          <div class="field-group"><label>Target Amount ($)</label><input type="number" id="f_amount"></div>
+          <div class="field-group"><label>Target Amount ($)</label><input type="number" id="f_amount" min="0"></div>
           <div class="field-group"><label>By Month</label><input type="month" id="f_month"></div>
         </div>
         <div class="check-row"><input type="checkbox" id="f_hasRepeat"><label for="f_hasRepeat">Repeat after reaching target</label></div>
@@ -505,7 +505,7 @@
         </div>`,
       spend: () => `
         <div class="field-row">
-          <div class="field-group"><label>Target Amount ($)</label><input type="number" id="f_amount"></div>
+          <div class="field-group"><label>Target Amount ($)</label><input type="number" id="f_amount" min="0"></div>
           <div class="field-group"><label>By Month</label><input type="month" id="f_month"></div>
         </div>
         <div class="field-group"><label>Spend Starting</label><input type="month" id="f_spendFrom"></div>`,
