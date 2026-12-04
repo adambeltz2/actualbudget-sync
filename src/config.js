@@ -37,8 +37,10 @@ function defaultConfig() {
     emergencyFundAccountIds: [], investmentAccountIds: [], liabilityAccountIds: [], financialHealthTargetMonths: 6, financialHealthTargetSavingsPct: 20,
     // Dashboard's FIRE widget: the classic "4% rule" only -- no tax,
     // Social Security, or account-type modeling (that fuller math moved to
-    // a separate app; see backlog.md).
-    fireAnnualExpenses: null, fireWithdrawalRatePct: 4,
+    // a separate app; see backlog.md). fireBirthdate is optional and used
+    // for exactly one thing: the widget's "age at FI" readout -- left
+    // blank, the widget works exactly as if it didn't exist.
+    fireAnnualExpenses: null, fireWithdrawalRatePct: 4, fireBirthdate: '',
     // Budget Review's "Planned" column — a per-category monthly figure you're
     // trying out, set directly on that page. Purely a planning aid stored
     // here for convenience across visits; it's never written back to Actual

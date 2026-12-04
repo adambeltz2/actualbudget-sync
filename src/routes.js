@@ -170,6 +170,26 @@ router.get('/api/sync/status', (req, res) => {
   res.json({ syncing: isSyncRunning() });
 });
 
+// Wipes the local synced cache and does a full fresh re-download from the
+// real Actual server -- for when the numbers on a report page look wrong
+// in a way that was never a thrown error (so the automatic self-heal in
+// actualClient.js never triggered): a stale or duplicated local replica
+// that's drifted from the server. Awaited directly rather than fire-and-
+// forget like /api/sync above, since the admin clicking this wants to
+// know it actually finished before trusting the numbers again.
+router.post('/api/sync/force-resync', requireAdmin, async (req, res) => {
+  const config = requireActualConfigured(req, res);
+  if (!config) return;
+  try {
+    logger.warn('Force Full Resync triggered via Web Dashboard -- clearing local cache and re-downloading from the server.');
+    await actualService.forceFullResync(config);
+    res.json({ ok: true });
+  } catch (err) {
+    logger.error('Force Full Resync failed: ' + err.message);
+    res.status(500).json({ error: 'Failed to resync: ' + err.message });
+  }
+});
+
 // --- Live log streaming (SSE) ---
 router.get('/api/logs/stream', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
@@ -370,8 +390,11 @@ router.get('/api/data/fire-progress', async (req, res) => {
     const fireWithdrawalRatePct = req.query.fireWithdrawalRatePct !== undefined
       ? Math.min(Math.max(parseFloat(req.query.fireWithdrawalRatePct), 1), 20)
       : (config.fireWithdrawalRatePct ?? 4);
+    const birthdate = req.query.birthdate !== undefined
+      ? (req.query.birthdate || null)
+      : (config.fireBirthdate || null);
     const progress = await actualService.getFireProgress({
-      fireAnnualExpenses, fireWithdrawalRatePct,
+      fireAnnualExpenses, fireWithdrawalRatePct, birthdate,
       annualReturnRatePct: config.insightsAnnualReturnPct ?? 7
     });
     res.json(progress);

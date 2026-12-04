@@ -418,6 +418,11 @@
           <div style="flex:1; min-width:200px;">
             <div id="fireYearsText" class="num" style="font-size:18px; font-weight:800; margin-bottom:4px;">—</div>
             <div style="font-size:13px; color:var(--text-secondary); line-height:1.5;">to reach financial independence, at your current savings pace compounding at your Insights return rate.</div>
+            <div id="fireAgeAtFiText" style="font-size:13px; color:var(--text-secondary); line-height:1.5; margin-top:2px;" hidden></div>
+            <div style="display:flex; align-items:center; gap:6px; margin-top:8px;">
+              <input type="date" id="fireBirthdate" title="Optional — only used to show the age you'd be when you reach FI" style="padding:4px 6px; font-size:11.5px; border-radius:6px; border:1px solid var(--border); background:var(--card-bg); color:var(--text);">
+              <span style="font-size:11px; color:var(--text-muted);">birthdate (optional, for age at FI)</span>
+            </div>
           </div>
         </div>
 
@@ -691,6 +696,7 @@
       document.getElementById('widgetFire').checked = widgets.fire !== false;
       document.getElementById('fireExpensesOverride').value = config.fireAnnualExpenses || '';
       document.getElementById('fireWithdrawalRate').value = config.fireWithdrawalRatePct ?? 4;
+      document.getElementById('fireBirthdate').value = config.fireBirthdate || '';
 
       const isConfigured = !!(config.actualUrl && config.actualPasswordSet && config.syncId);
       if (isConfigured) {
@@ -1332,14 +1338,23 @@
       document.getElementById('fireExpensesValue').innerText = formatCurrency(data.annualExpenses)
         + (data.usesCustomExpenses ? '' : '/yr (auto)');
       document.getElementById('fireExpensesOverride').placeholder = `auto: ${formatCurrency(data.autoAnnualExpenses)}`;
+
+      const ageAtFiText = document.getElementById('fireAgeAtFiText');
+      if (data.ageAtFI && !(data.yearsToFI === 0 && data.monthsRemainderToFI === 0)) {
+        ageAtFiText.innerText = `You'd be age ${data.ageAtFI.years}${data.ageAtFI.months > 0 ? ` yr ${data.ageAtFI.months} mo` : ''}.`;
+        ageAtFiText.hidden = false;
+      } else {
+        ageAtFiText.hidden = true;
+      }
     }
 
     async function loadFireProgress() {
       const fireAnnualExpenses = document.getElementById('fireExpensesOverride').value;
       const fireWithdrawalRatePct = document.getElementById('fireWithdrawalRate').value;
+      const birthdate = document.getElementById('fireBirthdate').value;
       let res;
       try {
-        res = await fetch(`/api/data/fire-progress?fireAnnualExpenses=${encodeURIComponent(fireAnnualExpenses)}&fireWithdrawalRatePct=${encodeURIComponent(fireWithdrawalRatePct)}`);
+        res = await fetch(`/api/data/fire-progress?fireAnnualExpenses=${encodeURIComponent(fireAnnualExpenses)}&fireWithdrawalRatePct=${encodeURIComponent(fireWithdrawalRatePct)}&birthdate=${encodeURIComponent(birthdate)}`);
       } catch (err) {
         return;
       }
@@ -1360,6 +1375,10 @@
     });
     document.getElementById('fireWithdrawalRate').addEventListener('change', (e) => {
       saveDashboardPreference({ fireWithdrawalRatePct: parseFloat(e.target.value) });
+      loadFireProgress();
+    });
+    document.getElementById('fireBirthdate').addEventListener('change', (e) => {
+      saveDashboardPreference({ fireBirthdate: e.target.value });
       loadFireProgress();
     });
 

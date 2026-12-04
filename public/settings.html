@@ -130,9 +130,13 @@
       <div class="card" style="padding:22px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
           <div class="num" style="font-size:16px; font-weight:700;">Actual Budget Configuration</div>
-          <button type="button" id="testConnectionBtn" class="btn btn-ghost" style="padding:7px 14px; font-size:13px;">Test Connection</button>
+          <div style="display:flex; gap:8px;">
+            <button type="button" id="testConnectionBtn" class="btn btn-ghost" style="padding:7px 14px; font-size:13px;">Test Connection</button>
+            <button type="button" id="forceResyncBtn" class="btn btn-ghost" title="Wipes this app's locally cached copy of your budget and re-downloads it fresh from the server — use this if a report's numbers look wrong in a way a normal sync doesn't fix." style="padding:7px 14px; font-size:13px;">Force Full Resync</button>
+          </div>
         </div>
         <p id="testConnectionResult" hidden style="font-size:13px; padding:9px 12px; border-radius:8px; margin:-4px 0 16px;"></p>
+        <p id="forceResyncResult" hidden style="font-size:13px; padding:9px 12px; border-radius:8px; margin:-4px 0 16px;"></p>
         <div class="grid-2">
           <div>
             <label class="field-label">Server URL</label>
@@ -838,6 +842,44 @@
       } finally {
         btn.disabled = false;
         btn.innerText = 'Test Connection';
+      }
+    });
+
+    // --- Force Full Resync ---
+    // Mutates real local state (wipes the cache) and can take a while on a
+    // large budget, so this confirms first, same as any other hard-to-
+    // reverse action in this app -- the cache rebuilds from the server
+    // either way, but any in-flight sync or dashboard load during the wipe
+    // would hit a half-rebuilt cache.
+    document.getElementById('forceResyncBtn').addEventListener('click', async function() {
+      if (!window.confirm('This clears this app\'s locally cached copy of your budget and re-downloads it fresh from the Actual server. It can take a minute on a large budget. Continue?')) return;
+      const resultEl = document.getElementById('forceResyncResult');
+      const btn = this;
+      btn.disabled = true;
+      btn.innerText = 'Resyncing…';
+      resultEl.hidden = true;
+
+      try {
+        const res = await fetch('/api/sync/force-resync', { method: 'POST' });
+        const data = await res.json();
+        resultEl.hidden = false;
+        if (res.ok && data.ok) {
+          resultEl.style.background = 'color-mix(in srgb, var(--positive) 12%, var(--card-bg))';
+          resultEl.style.color = 'var(--positive)';
+          resultEl.innerText = '✓ Resynced — reload any report page to see the refreshed numbers.';
+        } else {
+          resultEl.style.background = 'color-mix(in srgb, var(--negative) 12%, var(--card-bg))';
+          resultEl.style.color = 'var(--negative)';
+          resultEl.innerText = `✕ ${data.error || 'Resync failed.'}`;
+        }
+      } catch (err) {
+        resultEl.hidden = false;
+        resultEl.style.background = 'color-mix(in srgb, var(--negative) 12%, var(--card-bg))';
+        resultEl.style.color = 'var(--negative)';
+        resultEl.innerText = '✕ Could not reach the server.';
+      } finally {
+        btn.disabled = false;
+        btn.innerText = 'Force Full Resync';
       }
     });
 
