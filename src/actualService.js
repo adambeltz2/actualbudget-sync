@@ -213,8 +213,14 @@ function monthsInRange(startDate, endDate) {
 async function getSpendByCategory({ month, startDate, endDate } = {}) {
   const { startStr, endStr } = (startDate && endDate) ? explicitDateRange(startDate, endDate) : monthDateRange(month);
 
+  // $gte and $lte MUST be two separate .filter() calls, not combined in one
+  // {date: {$gte, $lte}} object -- @actual-app/api's query engine silently
+  // drops all but one operator when a single field gets two in one object,
+  // making the range unbounded on one side (confirmed against the raw
+  // serialized query vs. actual results).
   const query = q('transactions').options({ splits: 'none' })
-    .filter({ date: { $gte: startStr, $lte: endStr } })
+    .filter({ date: { $gte: startStr } })
+    .filter({ date: { $lte: endStr } })
     .filter({ amount: { $lt: 0 } })
     .filter({ category: { $ne: null } })
     .groupBy('category')
@@ -282,7 +288,8 @@ async function getBalanceTrend({ month, startDate, endDate } = {}) {
 
   const { data: dailyTotals } = await api.runQuery(
     q('transactions').options({ splits: 'none' })
-      .filter({ date: { $gte: startStr, $lte: endStr } })
+      .filter({ date: { $gte: startStr } })
+      .filter({ date: { $lte: endStr } })
       .groupBy('date')
       .select(['date', { total: { $sum: '$amount' } }])
   );
@@ -781,7 +788,8 @@ async function getCategorySpendTrend({ months = 6 } = {}) {
 
   const perMonth = await Promise.all(monthRanges.map(async ({ month, start, end }) => {
     const query = q('transactions').options({ splits: 'none' })
-      .filter({ date: { $gte: start, $lte: end } })
+      .filter({ date: { $gte: start } })
+      .filter({ date: { $lte: end } })
       .filter({ amount: { $lt: 0 } })
       .filter({ category: { $ne: null } })
       .groupBy('category')

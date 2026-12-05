@@ -15,7 +15,7 @@ This service is designed to run independently of your main Actual Budget server.
 
 ## Screenshots
 
-**A quick tour** — Dashboard, Budget Review, and Net Worth:
+**A quick tour** — Dashboard, Budget Review, Net Worth, and Budget Templates:
 
 ![App tour](https://raw.githubusercontent.com/adambeltz2/actualbudget-sync/main/docs/screenshots/app-tour.gif)
 
