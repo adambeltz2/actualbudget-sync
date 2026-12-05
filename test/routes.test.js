@@ -110,6 +110,18 @@ describe('GET /api/data/fire-progress', () => {
       assert.equal(calls.getFireProgress.fireWithdrawalRatePct, 20);
     });
   });
+
+  test('birthdate falls back to config when omitted, and an empty query value means no birthdate', async () => {
+    const { app, calls } = freshApp({ ...BASE_CONFIG, fireBirthdate: '1985-05-01' });
+    await withServer(app, async (base) => {
+      await fetch(`${base}/api/data/fire-progress`);
+      assert.equal(calls.getFireProgress.birthdate, '1985-05-01');
+      await fetch(`${base}/api/data/fire-progress?birthdate=`);
+      assert.equal(calls.getFireProgress.birthdate, null);
+      await fetch(`${base}/api/data/fire-progress?birthdate=1990-01-01`);
+      assert.equal(calls.getFireProgress.birthdate, '1990-01-01');
+    });
+  });
 });
 
 // Budget Templates' apply route is admin-only, so this needs a session
@@ -117,7 +129,7 @@ describe('GET /api/data/fire-progress', () => {
 // exercise an admin route and so never needed one. Its own freshApp
 // variant stubs refreshBudget/applyCategoryTemplate/getBudgetTemplates
 // instead of getFireProgress above.
-function installFakeActualServiceForApply({ applyCategoryTemplate, getBudgetTemplates } = {}) {
+function installFakeActualServiceForApply({ applyCategoryTemplate, getBudgetTemplates, forceFullResync } = {}) {
   const calls = {};
   const resolved = require.resolve('../src/actualService');
   const fake = {
@@ -126,7 +138,11 @@ function installFakeActualServiceForApply({ applyCategoryTemplate, getBudgetTemp
       calls.applyCategoryTemplate = categoryId;
       if (applyCategoryTemplate) await applyCategoryTemplate(categoryId);
     },
-    getBudgetTemplates: async () => (getBudgetTemplates ? getBudgetTemplates() : { month: '2026-12', rows: [] })
+    getBudgetTemplates: async () => (getBudgetTemplates ? getBudgetTemplates() : { month: '2026-12', rows: [] }),
+    forceFullResync: async (config) => {
+      calls.forceFullResync = config;
+      if (forceFullResync) await forceFullResync(config);
+    }
   };
   require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports: fake };
   return calls;
@@ -192,6 +208,47 @@ describe('POST /api/data/budget-templates/apply', () => {
       const data = await res.json();
       assert.equal(res.status, 500);
       assert.match(data.error, /schedule not found/);
+    });
+  });
+});
+
+describe('POST /api/sync/force-resync', () => {
+  test('403s for a non-admin session', async () => {
+    const { app } = freshAppWithRole(BASE_CONFIG, 'viewer');
+    await withServer(app, async (base) => {
+      const res = await fetch(`${base}/api/sync/force-resync`, { method: 'POST' });
+      assert.equal(res.status, 403);
+    });
+  });
+
+  test('400s when Actual Budget is not configured', async () => {
+    const { app } = freshAppWithRole({ ...BASE_CONFIG, actualUrl: '' }, 'admin');
+    await withServer(app, async (base) => {
+      const res = await fetch(`${base}/api/sync/force-resync`, { method: 'POST' });
+      assert.equal(res.status, 400);
+    });
+  });
+
+  test('wipes and re-downloads the cache for an admin session', async () => {
+    const { app, calls } = freshAppWithRole(BASE_CONFIG, 'admin');
+    await withServer(app, async (base) => {
+      const res = await fetch(`${base}/api/sync/force-resync`, { method: 'POST' });
+      const data = await res.json();
+      assert.equal(res.status, 200);
+      assert.equal(data.ok, true);
+      assert.ok(calls.forceFullResync);
+    });
+  });
+
+  test('surfaces a resync failure to the client', async () => {
+    const { app } = freshAppWithRole(BASE_CONFIG, 'admin', {
+      forceFullResync: async () => { throw new Error('connection refused'); }
+    });
+    await withServer(app, async (base) => {
+      const res = await fetch(`${base}/api/sync/force-resync`, { method: 'POST' });
+      const data = await res.json();
+      assert.equal(res.status, 500);
+      assert.match(data.error, /connection refused/);
     });
   });
 });

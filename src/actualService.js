@@ -13,7 +13,7 @@ const { parseTemplateNote, computeTemplateAmount, replaceTemplateInNote } = requ
 // connection (same module, so the same live session either file calls
 // api.* on), but only cares that it's ready, not how it got that way.
 const actualClient = require('./actualClient');
-const { ensureReady, refreshBudget, runBankSync, shutdown, isReady, isCorruptedCacheError, purgeLocalCache } = actualClient;
+const { ensureReady, refreshBudget, runBankSync, shutdown, isReady, forceFullResync, isCorruptedCacheError, purgeLocalCache } = actualClient;
 
 // Used by the dashboard's "Test Connection" button. Reuses ensureReady, so a
 // failed test only tears down the shared session temporarily — the next real
@@ -453,7 +453,18 @@ async function getTrailingAverageIncomeSpend({ months = 12 } = {}) {
 // here and on a dedicated Retirement Modeling/Monte Carlo page; it was
 // removed to keep this app focused on bank sync + budget tracking, with
 // that deeper modeling moving to a separate, dedicated app instead.
-async function getFireProgress({ fireAnnualExpenses, fireWithdrawalRatePct = 4, annualReturnRatePct = 7 } = {}) {
+// Birthdate -> whole months old as of today. The only birthdate-driven math
+// left in this app (see backlog.md for the Social Security/tax-bracket math
+// that used to live alongside it, before the scope-reduction removed it) --
+// used solely for the FIRE widget's optional "age at FI" readout below.
+function ageInMonths(birthdate, asOfDate = new Date()) {
+  const birth = new Date(birthdate);
+  let months = (asOfDate.getFullYear() - birth.getFullYear()) * 12 + (asOfDate.getMonth() - birth.getMonth());
+  if (asOfDate.getDate() < birth.getDate()) months -= 1;
+  return Math.max(months, 0);
+}
+
+async function getFireProgress({ fireAnnualExpenses, fireWithdrawalRatePct = 4, annualReturnRatePct = 7, birthdate } = {}) {
   const accounts = await getAccounts();
   const balances = await Promise.all(accounts.map(async a => ({ id: a.id, balance: await getAccountBalance(a.id) })));
   const netWorth = balances.reduce((sum, b) => sum + b.balance, 0);
@@ -470,12 +481,20 @@ async function getFireProgress({ fireAnnualExpenses, fireWithdrawalRatePct = 4, 
     currentBalance: netWorth, monthlyContribution, annualReturnRate: annualReturnRatePct / 100, target: fireNumber
   });
 
+  const currentAgeMonths = birthdate ? ageInMonths(birthdate) : null;
+
   return {
     netWorth, fireNumber, annualExpenses, autoAnnualExpenses,
     usesCustomExpenses: fireAnnualExpenses > 0,
     fireWithdrawalRatePct, pctReached, monthlyContribution,
     yearsToFI: monthsToFI === null ? null : Math.floor(monthsToFI / 12),
-    monthsRemainderToFI: monthsToFI === null ? null : monthsToFI % 12
+    monthsRemainderToFI: monthsToFI === null ? null : monthsToFI % 12,
+    // The age you'd actually be when FI is reached, not just how long it
+    // takes from today -- needs a birthdate AND a reachable target
+    // (monthsToFI isn't null) to mean anything.
+    ageAtFI: (currentAgeMonths !== null && monthsToFI !== null)
+      ? { years: Math.floor((currentAgeMonths + monthsToFI) / 12), months: (currentAgeMonths + monthsToFI) % 12 }
+      : null
   };
 }
 
@@ -1255,8 +1274,8 @@ module.exports = {
   getBudgetReviewData, getBudgetReviewTrends, getBudgetTemplates, setCategoryTemplate,
   getCategoryTemplateAmount, applyCategoryTemplate,
   testConnection,
-  runBankSync, getBankSyncStatuses, shutdown, isReady,
+  runBankSync, getBankSyncStatuses, shutdown, isReady, forceFullResync,
   // Exported for unit testing (pure functions, no @actual-app/api calls).
   buildTransactionFilters, SORT_ORDERS, summarizeBudgetCategory, groupBudgetCategoriesByParent, resolvePayeeNames, monthDateRange, monthsInRange, classifyMetricTransactions,
-  isCorruptedCacheError, purgeLocalCache, buildCategoryGroupMap
+  isCorruptedCacheError, purgeLocalCache, buildCategoryGroupMap, ageInMonths
 };

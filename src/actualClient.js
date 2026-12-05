@@ -113,6 +113,29 @@ async function runBankSync() {
   return api.runBankSync();
 }
 
+// Manual equivalent of downloadWithSelfHeal's automatic recovery above, for
+// when the local cache has silently drifted from the real server without
+// ever throwing one of the recognized corruption signatures -- e.g. a
+// stale or duplicated local replica whose aggregated totals (Budget
+// Review, Financial Insights) no longer match the real Actual server, the
+// kind of mismatch a user notices in a report rather than in a thrown
+// error. Wipes the local cache and does a full init+download from
+// scratch, through the same lock every other call serializes through.
+async function forceFullResync(config) {
+  return withApiLock(async () => {
+    if (initialized) {
+      await api.shutdown().catch(() => {});
+      initialized = false;
+      currentFingerprint = null;
+    }
+    purgeLocalCache(DATA_DIR);
+    await api.init({ dataDir: DATA_DIR, serverURL: config.actualUrl, password: config.actualPassword });
+    await api.downloadBudget(config.syncId);
+    initialized = true;
+    currentFingerprint = fingerprint(config);
+  });
+}
+
 async function shutdown() {
   if (!initialized) return;
   await api.shutdown();
@@ -125,7 +148,7 @@ function isReady() {
 }
 
 module.exports = {
-  ensureReady, refreshBudget, runBankSync, shutdown, isReady,
+  ensureReady, refreshBudget, runBankSync, shutdown, isReady, forceFullResync,
   // Exported for unit testing (pure functions, no @actual-app/api calls).
   isCorruptedCacheError, purgeLocalCache
 };
