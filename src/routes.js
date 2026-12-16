@@ -247,7 +247,7 @@ router.get('/api/data/summary', async (req, res) => {
       actualService.getIncomeVsSpend({ month, startDate, endDate }),
       actualService.getIncomeVsSpendYTD(),
       actualService.getSpendByCategory({ month, startDate, endDate }),
-      actualService.getBalanceTrend({ month, startDate, endDate }),
+      actualService.getBalanceTrend({ month, startDate, endDate, investmentAccountIds: config.investmentAccountIds || [] }),
       actualService.getBudgetVsActual({ month, startDate, endDate })
     ]);
     // Grouped under each category's parent group (e.g. "Food & Dining"

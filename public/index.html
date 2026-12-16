@@ -263,6 +263,10 @@
               <div class="label-caps" style="margin-bottom:12px;">Balance Trend · <span id="balanceTrendMonthLabel">This Month</span></div>
               <div style="position:relative; flex:1; min-height:150px;"><canvas id="balanceTrendChart"></canvas></div>
               <div id="trendDelta" style="font-size:13px; margin-top:8px;"></div>
+              <div id="trendLegend" hidden style="display:flex; gap:16px; font-size:12px; color:var(--text-muted); margin-top:8px;">
+                <span style="display:flex; align-items:center; gap:6px;"><span style="width:10px;height:10px;border-radius:3px;background:var(--accent); display:inline-block;"></span>Cash</span>
+                <span style="display:flex; align-items:center; gap:6px;"><span style="width:10px;height:10px;border-radius:3px;background:#6C8EF5; display:inline-block;"></span>Investments</span>
+              </div>
             </div>
           </div>
 
@@ -971,17 +975,21 @@
       safeRenderWidget('balanceTrend', () => {
         if (widgets.balanceTrend === false || summary.balanceTrend.length === 0) return;
         const points = summary.balanceTrend;
+        // cashBalance/investmentBalance are only present once Investment
+        // accounts are tagged in Account Classification -- otherwise this
+        // renders the single combined line exactly as before.
+        const isSplit = points[0].cashBalance !== undefined;
         const ctx = document.getElementById('balanceTrendChart');
         if (trendChart) trendChart.destroy();
+        const datasets = isSplit
+          ? [
+              { data: points.map(p => p.cashBalance), borderColor: ACCENT, backgroundColor: ACCENT + '33', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 },
+              { data: points.map(p => p.investmentBalance), borderColor: '#6C8EF5', backgroundColor: '#6C8EF533', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 }
+            ]
+          : [{ data: points.map(p => p.balance), borderColor: ACCENT, backgroundColor: ACCENT + '33', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 }];
         trendChart = new Chart(ctx, {
           type: 'line',
-          data: {
-            labels: points.map(p => p.date),
-            datasets: [{
-              data: points.map(p => p.balance), borderColor: ACCENT, backgroundColor: ACCENT + '33',
-              fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5
-            }]
-          },
+          data: { labels: points.map(p => p.date), datasets },
           options: {
             responsive: true,
             maintainAspectRatio: false,
@@ -991,9 +999,13 @@
           }
         });
 
+        // Delta is always against the combined total -- a cash/investment
+        // transfer should net to ~$0 here even when the split shows one
+        // line rising and the other falling.
         const delta = points[points.length - 1].balance - points[0].balance;
         const deltaColor = delta >= 0 ? 'var(--positive)' : 'var(--negative)';
         document.getElementById('trendDelta').innerHTML = `<span style="color:${deltaColor}; font-weight:700;">${delta >= 0 ? '+' : ''}${formatCurrency(delta)}</span> <span style="color:var(--text-muted);">${monthLabel.toLowerCase()}</span>`;
+        document.getElementById('trendLegend').hidden = !isSplit;
         document.getElementById('balanceTrendWidget').hidden = false;
       });
 

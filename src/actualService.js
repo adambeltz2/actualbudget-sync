@@ -273,32 +273,36 @@ async function getUncategorizedTransactions() {
 }
 
 // Actual only exposes the current balance, not a history, so the trend is
-// reconstructed by walking backward from the current net worth. When the
+// reconstructed by walking backward from the current balance. When the
 // requested month isn't the current one, the anchor is rolled back further
-// first — to net worth as of that month's own end — by subtracting
-// everything that happened after it.
-async function getBalanceTrend({ month, startDate, endDate } = {}) {
-  const { monthStart, monthEnd, startStr, endStr } = (startDate && endDate) ? explicitDateRange(startDate, endDate) : monthDateRange(month);
-  const currentNetWorth = await getNetWorth();
+// first — to the balance as of that month's own end — by subtracting
+// everything that happened after it. An optional accountIds filter scopes
+// both the anchor and the transaction query to just those accounts (e.g.
+// just the investment-tagged ones), the same technique
+// getDailyBalanceHistoryForDays uses for its own per-account-group series.
+async function computeBalanceTrendForRange({ monthStart, monthEnd, startStr, endStr }, accountIds) {
+  const currentBalance = accountIds
+    ? (await Promise.all(accountIds.map(id => getAccountBalance(id)))).reduce((sum, b) => sum + b, 0)
+    : await getNetWorth();
 
-  const { data: afterTotal } = await api.runQuery(
-    q('transactions').options({ splits: 'none' }).filter({ date: { $gt: endStr } }).calculate({ $sum: '$amount' })
-  );
-  const netWorthAtMonthEndCents = Math.round(currentNetWorth * 100) - (afterTotal || 0);
+  let afterQuery = q('transactions').options({ splits: 'none' }).filter({ date: { $gt: endStr } });
+  if (accountIds) afterQuery = afterQuery.filter({ account: { $oneof: accountIds } });
+  const { data: afterTotal } = await api.runQuery(afterQuery.calculate({ $sum: '$amount' }));
+  const balanceAtMonthEndCents = Math.round(currentBalance * 100) - (afterTotal || 0);
 
+  let dailyQuery = q('transactions').options({ splits: 'none' })
+    .filter({ date: { $gte: startStr } })
+    .filter({ date: { $lte: endStr } });
+  if (accountIds) dailyQuery = dailyQuery.filter({ account: { $oneof: accountIds } });
   const { data: dailyTotals } = await api.runQuery(
-    q('transactions').options({ splits: 'none' })
-      .filter({ date: { $gte: startStr } })
-      .filter({ date: { $lte: endStr } })
-      .groupBy('date')
-      .select(['date', { total: { $sum: '$amount' } }])
+    dailyQuery.groupBy('date').select(['date', { total: { $sum: '$amount' } }])
   );
 
   const totalsByDate = new Map(dailyTotals.map(d => [d.date, d.total]));
   const totalInRangeCents = dailyTotals.reduce((sum, d) => sum + d.total, 0);
 
   const numDays = Math.round((monthEnd - monthStart) / 86400000) + 1;
-  let runningCents = netWorthAtMonthEndCents - totalInRangeCents;
+  let runningCents = balanceAtMonthEndCents - totalInRangeCents;
   const trend = [];
   for (let i = 0; i < numDays; i++) {
     const d = new Date(monthStart);
@@ -308,6 +312,31 @@ async function getBalanceTrend({ month, startDate, endDate } = {}) {
     trend.push({ date: dayStr, balance: runningCents / 100 });
   }
   return trend;
+}
+
+// With investmentAccountIds tagged (Settings → Account Classification), a
+// transfer between a cash account and an investment account nets to zero in
+// the combined total but still looks like a cliff on a single line -- cash
+// drops by the transfer amount on the day it leaves, while the matching
+// investment-side transaction may not post until later (or isn't a true
+// linked transfer at all, e.g. a brokerage balance reconciled manually).
+// Splitting into two lines, liquid = total - investment at each day (same
+// convention getFinancialInsights already uses for its own liquid/invested
+// split), makes that movement visible as money moving between the two
+// instead of reading as a loss. Returned shape is unchanged (just
+// {date, balance}) when no investment accounts are tagged, so an existing
+// caller/renderer that only reads .balance keeps working untouched.
+async function getBalanceTrend({ month, startDate, endDate, investmentAccountIds = [] } = {}) {
+  const range = (startDate && endDate) ? explicitDateRange(startDate, endDate) : monthDateRange(month);
+  const totalTrend = await computeBalanceTrendForRange(range);
+  if (investmentAccountIds.length === 0) return totalTrend;
+
+  const investmentTrend = await computeBalanceTrendForRange(range, investmentAccountIds);
+  const investmentByDate = new Map(investmentTrend.map(d => [d.date, d.balance]));
+  return totalTrend.map(d => {
+    const investmentBalance = investmentByDate.get(d.date) || 0;
+    return { date: d.date, balance: d.balance, cashBalance: d.balance - investmentBalance, investmentBalance };
+  });
 }
 
 async function getBudgetMonths() {
