@@ -246,6 +246,11 @@
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          // mode:'index', intersect:false -- same as the Dashboard's
+          // Balance Trend chart -- triggers the tooltip anywhere in the
+          // month's vertical slice instead of requiring the cursor sit
+          // exactly on the (invisible, pointRadius:0) line.
+          interaction: { mode: 'index', intersect: false },
           plugins: {
             legend: { display: false },
             tooltip: { callbacks: { label: (item) => formatCurrency(item.raw) } }

@@ -264,8 +264,8 @@
               <div style="position:relative; flex:1; min-height:150px;"><canvas id="balanceTrendChart"></canvas></div>
               <div id="trendDelta" style="font-size:13px; margin-top:8px;"></div>
               <div id="trendLegend" hidden style="display:flex; gap:16px; font-size:12px; color:var(--text-muted); margin-top:8px;">
-                <span style="display:flex; align-items:center; gap:6px;"><span style="width:10px;height:10px;border-radius:3px;background:var(--accent); display:inline-block;"></span>Cash</span>
-                <span style="display:flex; align-items:center; gap:6px;"><span style="width:10px;height:10px;border-radius:3px;background:#6C8EF5; display:inline-block;"></span>Investments</span>
+                <span style="display:flex; align-items:center; gap:6px;"><span style="width:10px;height:10px;border-radius:3px;background:var(--accent); display:inline-block;"></span>Cash <span id="trendCashDelta" class="num" style="font-weight:700;"></span></span>
+                <span style="display:flex; align-items:center; gap:6px;"><span style="width:10px;height:10px;border-radius:3px;background:#6C8EF5; display:inline-block;"></span>Investments <span id="trendInvestDelta" class="num" style="font-weight:700;"></span></span>
               </div>
             </div>
           </div>
@@ -983,17 +983,29 @@
         if (trendChart) trendChart.destroy();
         const datasets = isSplit
           ? [
-              { data: points.map(p => p.cashBalance), borderColor: ACCENT, backgroundColor: ACCENT + '33', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 },
-              { data: points.map(p => p.investmentBalance), borderColor: '#6C8EF5', backgroundColor: '#6C8EF533', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 }
+              { label: 'Cash', data: points.map(p => p.cashBalance), borderColor: ACCENT, backgroundColor: ACCENT + '33', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 },
+              { label: 'Investments', data: points.map(p => p.investmentBalance), borderColor: '#6C8EF5', backgroundColor: '#6C8EF533', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 }
             ]
-          : [{ data: points.map(p => p.balance), borderColor: ACCENT, backgroundColor: ACCENT + '33', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 }];
+          : [{ label: 'Balance', data: points.map(p => p.balance), borderColor: ACCENT, backgroundColor: ACCENT + '33', fill: true, tension: 0.3, pointRadius: 0, borderWidth: 2.5 }];
         trendChart = new Chart(ctx, {
           type: 'line',
           data: { labels: points.map(p => p.date), datasets },
           options: {
             responsive: true,
             maintainAspectRatio: false,
-            plugins: { legend: { display: false } },
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  title: (items) => {
+                    const [y, m, d] = items[0].label.split('-').map(Number);
+                    return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+                  },
+                  label: (item) => `${item.dataset.label}: ${formatCurrency(item.parsed.y)}`
+                }
+              }
+            },
             scales: { x: { display: false }, y: { display: false } },
             elements: { line: { capBezierPoints: true } }
           }
@@ -1004,7 +1016,19 @@
         // line rising and the other falling.
         const delta = points[points.length - 1].balance - points[0].balance;
         const deltaColor = delta >= 0 ? 'var(--positive)' : 'var(--negative)';
-        document.getElementById('trendDelta').innerHTML = `<span style="color:${deltaColor}; font-weight:700;">${delta >= 0 ? '+' : ''}${formatCurrency(delta)}</span> <span style="color:var(--text-muted);">${monthLabel.toLowerCase()}</span>`;
+        const deltaLabel = isSplit ? `total ${monthLabel.toLowerCase()}` : monthLabel.toLowerCase();
+        document.getElementById('trendDelta').innerHTML = `<span style="color:${deltaColor}; font-weight:700;">${delta >= 0 ? '+' : ''}${formatCurrency(delta)}</span> <span style="color:var(--text-muted);">${deltaLabel}</span>`;
+
+        if (isSplit) {
+          const cashDelta = points[points.length - 1].cashBalance - points[0].cashBalance;
+          const investDelta = points[points.length - 1].investmentBalance - points[0].investmentBalance;
+          const cashEl = document.getElementById('trendCashDelta');
+          const investEl = document.getElementById('trendInvestDelta');
+          cashEl.style.color = cashDelta >= 0 ? 'var(--positive)' : 'var(--negative)';
+          cashEl.textContent = `${cashDelta >= 0 ? '+' : ''}${formatCurrency(cashDelta)}`;
+          investEl.style.color = investDelta >= 0 ? 'var(--positive)' : 'var(--negative)';
+          investEl.textContent = `${investDelta >= 0 ? '+' : ''}${formatCurrency(investDelta)}`;
+        }
         document.getElementById('trendLegend').hidden = !isSplit;
         document.getElementById('balanceTrendWidget').hidden = false;
       });
