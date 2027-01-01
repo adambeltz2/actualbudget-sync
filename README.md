@@ -13,6 +13,8 @@ This service is designed to run independently of your main Actual Budget server.
 
 > **Validated against Actual Budget server [v27.1.0](https://actualbudget.org/blog/release-27.1.0/)** (via `@actual-app/api@27.1.0`). This app talks to your self-hosted Actual Budget server over its sync API, so it's generally tolerant of the server running a newer or slightly older version — but this is the version it's actively tested against.
 
+> **Using Actual's end-to-end encryption?** Since server v27.1.0, generating a *new* encryption key produces a stronger format that `@actual-app/api` versions before 27.1.0 can't open — if this app's pinned version (above) is ever older than that, update it before you rotate your key, or this app's sync will start failing. Existing keys generated before 27.1.0 keep working with no action needed, and this doesn't apply at all if you don't use E2E encryption.
+
 ## Screenshots
 
 **A quick tour** — Dashboard, Budget Review, Net Worth, and Budget Templates:
