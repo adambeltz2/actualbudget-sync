@@ -30,14 +30,15 @@ Module._resolveFilename = function (request, ...args) {
   return origResolveFilename.call(this, request, ...args);
 };
 
-function installFakeApi({ accounts, categories, payees, oldTransactions, newTransactions, bankSyncStatuses }) {
+function installFakeApi({ accounts, categories, payees, oldTransactions, newTransactions, bankSyncStatuses, ledgerBalances = {} }) {
   const transactionCallCount = {};
+  const addTransactionsCalls = [];
   const fakeApi = {
     init: async () => {},
     downloadBudget: async () => {},
     shutdown: async () => {},
     getAccounts: async () => accounts,
-    getAccountBalance: async () => 10000,
+    getAccountBalance: async (id) => (id in ledgerBalances ? Math.round(ledgerBalances[id] * 100) : 10000),
     getCategories: async () => categories,
     getCategoryGroups: async () => [],
     getPayees: async () => payees,
@@ -48,6 +49,7 @@ function installFakeApi({ accounts, categories, payees, oldTransactions, newTran
       // the "before" fixture, every call after gets "after".
       return transactionCallCount[accountId] === 1 ? oldTransactions[accountId] || [] : newTransactions[accountId] || [];
     },
+    addTransactions: async (accountId, transactions, opts) => { addTransactionsCalls.push({ accountId, transactions, opts }); },
     runBankSync: async () => ({}),
     runQuery: async () => ({ data: bankSyncStatuses })
   };
@@ -58,6 +60,7 @@ function installFakeApi({ accounts, categories, payees, oldTransactions, newTran
     id: '@actual-app/api', filename: '@actual-app/api', loaded: true,
     exports: Object.assign(fakeApi, { q: () => chain })
   };
+  return { getAddTransactionsCalls: () => addTransactionsCalls };
 }
 
 function installFakeConfig(initialConfig) {
@@ -186,6 +189,78 @@ describe('syncAndReport', () => {
     const last = saved[saved.length - 1];
     assert.equal(last.lastSyncStatus, 'warning');
     assert.ok(last.lastSyncError.includes('Checking'));
+  });
+
+  test('investment auto-reconcile posts an adjustment when the synced balance drifted, visible as a new transaction', async () => {
+    const accounts = [{ id: 'brokerage', name: 'Brokerage', closed: false, balance_current: 2000000 }]; // $20,000 synced
+    const sameTransactions = { brokerage: [] };
+    const { getAddTransactionsCalls } = installFakeApi({
+      accounts, categories: [], payees: [],
+      oldTransactions: sameTransactions, newTransactions: sameTransactions,
+      bankSyncStatuses: [{ id: 'brokerage', name: 'Brokerage', bank_sync_status: 'ok' }],
+      ledgerBalances: { brokerage: 18000 } // $18,000 ledger -- $2,000 drift
+    });
+    installFakeConfig({
+      ...BASE_CONFIG, enableInvestmentAutoReconcile: true, investmentAccountIds: ['brokerage'], investmentReconcileMinDrift: 1
+    });
+
+    delete require.cache[require.resolve('../src/syncJob')];
+    delete require.cache[require.resolve('../src/actualClient')];
+    delete require.cache[require.resolve('../src/actualService')];
+    const syncJob = require('../src/syncJob');
+
+    await runWithFastTimers(() => syncJob.syncAndReport());
+
+    const calls = getAddTransactionsCalls();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].accountId, 'brokerage');
+    assert.equal(calls[0].transactions[0].amount, 200000);
+  });
+
+  test('investment auto-reconcile skips an account that failed its bank sync this run', async () => {
+    const accounts = [{ id: 'brokerage', name: 'Brokerage', closed: false, balance_current: 2000000 }];
+    const sameTransactions = { brokerage: [] };
+    const { getAddTransactionsCalls } = installFakeApi({
+      accounts, categories: [], payees: [],
+      oldTransactions: sameTransactions, newTransactions: sameTransactions,
+      bankSyncStatuses: [{ id: 'brokerage', name: 'Brokerage', bank_sync_status: 'reauth-required' }],
+      ledgerBalances: { brokerage: 18000 }
+    });
+    installFakeConfig({
+      ...BASE_CONFIG, enableInvestmentAutoReconcile: true, investmentAccountIds: ['brokerage'], investmentReconcileMinDrift: 1
+    });
+
+    delete require.cache[require.resolve('../src/syncJob')];
+    delete require.cache[require.resolve('../src/actualClient')];
+    delete require.cache[require.resolve('../src/actualService')];
+    const syncJob = require('../src/syncJob');
+
+    await runWithFastTimers(() => syncJob.syncAndReport());
+
+    assert.equal(getAddTransactionsCalls().length, 0);
+  });
+
+  test('investment auto-reconcile disabled (the default) never posts an adjustment even with drift', async () => {
+    const accounts = [{ id: 'brokerage', name: 'Brokerage', closed: false, balance_current: 2000000 }];
+    const sameTransactions = { brokerage: [] };
+    const { getAddTransactionsCalls } = installFakeApi({
+      accounts, categories: [], payees: [],
+      oldTransactions: sameTransactions, newTransactions: sameTransactions,
+      bankSyncStatuses: [{ id: 'brokerage', name: 'Brokerage', bank_sync_status: 'ok' }],
+      ledgerBalances: { brokerage: 18000 }
+    });
+    installFakeConfig({
+      ...BASE_CONFIG, enableInvestmentAutoReconcile: false, investmentAccountIds: ['brokerage']
+    });
+
+    delete require.cache[require.resolve('../src/syncJob')];
+    delete require.cache[require.resolve('../src/actualClient')];
+    delete require.cache[require.resolve('../src/actualService')];
+    const syncJob = require('../src/syncJob');
+
+    await runWithFastTimers(() => syncJob.syncAndReport());
+
+    assert.equal(getAddTransactionsCalls().length, 0);
   });
 
   test('missing Actual Budget configuration skips the sync without throwing', async () => {

@@ -39,6 +39,10 @@ async function getTransactionsForAccount(accountId, startDate, endDate) {
   return api.getTransactions(accountId, startDate, endDate);
 }
 
+async function addTransactions(accountId, transactions) {
+  return api.addTransactions(accountId, transactions, { runTransfers: false });
+}
+
 async function getCategories() {
   return api.getCategories();
 }
@@ -1300,6 +1304,66 @@ async function getBankSyncStatuses() {
   return data;
 }
 
+// SimpleFIN (and other bank-sync providers) report an investment account's
+// real current balance on every sync into account.balance_current -- but
+// Actual never turns that into a transaction, so the ledger balance this
+// app actually reads everywhere (getAccountBalance, which sums
+// transactions, same as Actual's own budget math) can silently drift from
+// the real synced total indefinitely. Opt-in via
+// config.enableInvestmentAutoReconcile, scoped to investmentAccountIds
+// (Account Classification).
+//
+// failedAccountIds is this sync's own bank-sync-status failures (the same
+// set syncJob.js already reports as "Account Sync Issues") -- an account
+// that failed to sync has a stale or unrefreshed balance_current, so
+// reconciling against it would just encode the old drift (or a bad read)
+// as a "correct" transaction. Skipped, not adjusted. A per-account error
+// (e.g. addTransactions itself failing) is caught and skipped the same
+// way -- one bad account never stops the rest, and a failed attempt never
+// posts a partial or wrong adjustment.
+//
+// Posts the adjustment the same way every other synthetic balance-setting
+// transaction in this app is shaped: category null, cleared true, no
+// transfer -- same convention the Starting Balance entry already uses.
+async function reconcileInvestmentBalances({ accounts, investmentAccountIds = [], minDriftDollars = 1, failedAccountIds = new Set() } = {}) {
+  if (investmentAccountIds.length === 0) return [];
+  const accountById = new Map(accounts.map(a => [a.id, a]));
+  const minDriftCents = Math.round(minDriftDollars * 100);
+  const adjustments = [];
+
+  for (const accountId of investmentAccountIds) {
+    if (failedAccountIds.has(accountId)) continue;
+    const account = accountById.get(accountId);
+    if (!account || account.closed) continue;
+    // Never synced via a bank-sync provider (manually-entered, or not yet
+    // linked) -- nothing real to reconcile against.
+    if (account.balance_current === null || account.balance_current === undefined) continue;
+
+    try {
+      const syncedBalanceCents = account.balance_current;
+      const ledgerBalanceCents = Math.round((await getAccountBalance(accountId)) * 100);
+      const driftCents = syncedBalanceCents - ledgerBalanceCents;
+      if (Math.abs(driftCents) < minDriftCents) continue;
+
+      await addTransactions(accountId, [{
+        date: new Date().toISOString().slice(0, 10),
+        payee_name: 'Balance Adjustment (Auto-Reconcile)',
+        category: null,
+        amount: driftCents,
+        cleared: true
+      }]);
+      adjustments.push({
+        accountId, accountName: account.name,
+        previousBalance: ledgerBalanceCents / 100, newBalance: syncedBalanceCents / 100,
+        adjustment: driftCents / 100
+      });
+    } catch (err) {
+      logger.warn(`Skipping investment balance reconcile for ${account.name}: ${err.message}`);
+    }
+  }
+  return adjustments;
+}
+
 module.exports = {
   ensureReady, refreshBudget, getAccounts, getAccountBalance,
   getTransactionsForAccount, getCategories, getCategoryGroups, getPayees, queryAllTransactions,
@@ -1312,6 +1376,7 @@ module.exports = {
   getCategoryTemplateAmount, applyCategoryTemplate,
   testConnection,
   runBankSync, getBankSyncStatuses, shutdown, isReady, forceFullResync,
+  addTransactions, reconcileInvestmentBalances,
   // Exported for unit testing (pure functions, no @actual-app/api calls).
   buildTransactionFilters, SORT_ORDERS, summarizeBudgetCategory, groupBudgetCategoriesByParent, resolvePayeeNames, monthDateRange, monthsInRange, classifyMetricTransactions,
   isCorruptedCacheError, purgeLocalCache, buildCategoryGroupMap, ageInMonths
