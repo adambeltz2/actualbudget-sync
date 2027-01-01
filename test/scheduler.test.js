@@ -27,11 +27,14 @@ function installFakeCron() {
   return scheduled;
 }
 
-function installFakeConfig(config) {
+// savedConfigs collects every saveConfig() call this test made, so a test
+// can assert on what applySchedule() persisted (invalidCronSchedules)
+// without needing a real /data/config.json.
+function installFakeConfig(config, savedConfigs = []) {
   const resolved = require.resolve('../src/config');
   require.cache[resolved] = {
     id: resolved, filename: resolved, loaded: true,
-    exports: { getConfig: () => config, saveConfig: () => {} }
+    exports: { getConfig: () => config, saveConfig: (c) => savedConfigs.push(c) }
   };
 }
 
@@ -105,9 +108,38 @@ describe('applySchedule', () => {
 
     assert.equal(scheduled.length, 0);
   });
+
+  test('persists an invalid schedule to config so the dashboard can show it, not just ./logs', () => {
+    installFakeCron();
+    const saved = [];
+    installFakeFixtures({ cronSchedules: ['not a cron expression', '0 6 * * *'], invalidCronSchedules: [] }, saved);
+    loadScheduler().applySchedule();
+
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0].invalidCronSchedules, ['not a cron expression']);
+  });
+
+  test('clears a previously-invalid entry once the schedule validates again (e.g. the user fixed it)', () => {
+    installFakeCron();
+    const saved = [];
+    installFakeFixtures({ cronSchedules: ['0 6 * * *'], invalidCronSchedules: ['0-60/7 * * * *'] }, saved);
+    loadScheduler().applySchedule();
+
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0].invalidCronSchedules, []);
+  });
+
+  test('does not call saveConfig again when the invalid list is unchanged (avoids needless writes)', () => {
+    installFakeCron();
+    const saved = [];
+    installFakeFixtures({ cronSchedules: ['not a cron expression'], invalidCronSchedules: ['not a cron expression'] }, saved);
+    loadScheduler().applySchedule();
+
+    assert.equal(saved.length, 0);
+  });
 });
 
-function installFakeFixtures(config) {
-  installFakeConfig(config);
+function installFakeFixtures(config, savedConfigs) {
+  installFakeConfig(config, savedConfigs);
   installFakeJobModules();
 }
