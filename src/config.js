@@ -48,6 +48,13 @@ function defaultConfig() {
     plannedBudget: {},
     emailSections: { balances: true, transactions: true, budgetVsActual: true },
     lastSyncAt: null, lastSyncStatus: null, lastSyncError: null, lastSyncAccountErrors: [],
+    // Populated by applySchedule() (scheduler.js) whenever a cron-validation
+    // library upgrade tightens its rules and a previously-valid, hand-written
+    // Advanced-mode schedule no longer parses -- otherwise that entry is
+    // silently skipped (logged, but only to ./logs) and a sync schedule that
+    // fired yesterday just stops firing with nothing visible in the
+    // dashboard. Cleared the next time every current schedule validates.
+    invalidCronSchedules: [],
     webhookEnabled: false, webhookPlatform: 'discord', webhookUrl: ''
   };
 }

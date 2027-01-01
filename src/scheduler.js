@@ -1,6 +1,6 @@
 const cron = require('node-cron');
 const { logger } = require('./logger');
-const { getConfig } = require('./config');
+const { getConfig, saveConfig } = require('./config');
 const { syncAndReport } = require('./syncJob');
 const { sendSummaryReport, sendWeeklySummaryReport } = require('./summaryJob');
 
@@ -19,10 +19,12 @@ function applySchedule() {
   currentCronJobs = [];
 
   const schedules = Array.isArray(config.cronSchedules) ? config.cronSchedules : [];
+  const invalidSchedules = [];
   for (const schedule of schedules) {
     if (!schedule) continue;
     if (!cron.validate(schedule)) {
       logger.warn(`Skipping invalid cron schedule: [${schedule}]`);
+      invalidSchedules.push(schedule);
       continue;
     }
     const job = cron.schedule(schedule, syncAndReport, {
@@ -30,6 +32,18 @@ function applySchedule() {
     });
     currentCronJobs.push(job);
     logger.info(`Scheduled new cron job: [${schedule}]`);
+  }
+
+  // Surfaced as a dashboard banner (not just a ./logs line) since a
+  // node-cron upgrade can tighten validation and silently stop firing a
+  // schedule that worked yesterday -- same reasoning as the Account Sync
+  // Issues banner. Only written when it actually changed, so applySchedule()
+  // re-running on every config save doesn't churn the file needlessly.
+  const previousInvalid = Array.isArray(config.invalidCronSchedules) ? config.invalidCronSchedules : [];
+  const changed = invalidSchedules.length !== previousInvalid.length
+    || invalidSchedules.some((s, i) => s !== previousInvalid[i]);
+  if (changed) {
+    saveConfig({ ...config, invalidCronSchedules: invalidSchedules });
   }
 
   if (currentSummaryCronJob) {
