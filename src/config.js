@@ -35,6 +35,16 @@ function defaultConfig() {
     insightsAnnualReturnPct: 7,
     insightsLookback: '6',
     emergencyFundAccountIds: [], investmentAccountIds: [], liabilityAccountIds: [], financialHealthTargetMonths: 6, financialHealthTargetSavingsPct: 20,
+    // SimpleFIN (and other bank-sync providers) report an investment
+    // account's real current balance on every sync, but Actual only stores
+    // that figure in a separate field it never turns into a transaction --
+    // the actual ledger balance this app (and Actual's own budget math)
+    // computes from transactions can silently drift from it indefinitely.
+    // Opt-in: off by default, and scoped to investmentAccountIds above.
+    // investmentReconcileMinDrift is in whole dollars -- below it, a sync
+    // skips that account rather than posting an adjustment for a rounding-
+    // sized difference.
+    enableInvestmentAutoReconcile: false, investmentReconcileMinDrift: 1,
     // Dashboard's FIRE widget: the classic "4% rule" only -- no tax,
     // Social Security, or account-type modeling (that fuller math moved to
     // a separate app; see backlog.md). fireBirthdate is optional and used

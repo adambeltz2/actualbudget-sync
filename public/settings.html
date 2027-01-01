@@ -179,6 +179,24 @@
         <div id="accountClassificationList" style="display:flex; flex-direction:column;">
           <p class="field-hint" style="margin:0;">Configure Actual Budget above and save to see your accounts here.</p>
         </div>
+
+        <div style="margin-top:18px; padding-top:18px; border-top:1px solid var(--border);">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div style="max-width:520px;">
+              <div style="font-size:13.5px; font-weight:700;">Auto-reconcile Investment balances</div>
+              <p class="field-hint" style="margin-top:2px;">SimpleFIN (and similar) report an Investment account's real balance on every sync, but Actual never turns that into a transaction — the ledger balance this app reads can silently drift from it. When enabled, each sync posts a single adjustment transaction to close the gap, for accounts tagged <strong>Investment</strong> above.</p>
+            </div>
+            <label class="toggle">
+              <input type="checkbox" id="enableInvestmentAutoReconcile">
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px; margin-top:12px;">
+            <label class="field-label" style="margin:0;" for="investmentReconcileMinDrift">Minimum drift before adjusting</label>
+            <span style="display:flex; align-items:center; gap:4px;">$<input type="number" id="investmentReconcileMinDrift" min="0" step="1" placeholder="1" style="width:80px; padding:5px 8px; font-size:13px; border-radius:6px; border:1px solid var(--border); background:var(--card-bg); color:var(--text);"></span>
+          </div>
+          <p class="field-hint" style="margin-top:6px;">Below this amount, a sync leaves that account alone rather than posting an adjustment for a rounding-sized difference. An account whose own bank sync fails is always skipped that run, never adjusted against stale data.</p>
+        </div>
       </div>
 
 
@@ -749,6 +767,8 @@
       emergencyFundAccountIds = config.emergencyFundAccountIds || [];
       investmentAccountIds = config.investmentAccountIds || [];
       liabilityAccountIds = config.liabilityAccountIds || [];
+      document.getElementById('enableInvestmentAutoReconcile').checked = config.enableInvestmentAutoReconcile || false;
+      document.getElementById('investmentReconcileMinDrift').value = config.investmentReconcileMinDrift ?? 1;
 
       const sections = config.emailSections || {};
       document.getElementById('emailSectionBalances').checked = sections.balances !== false;
@@ -1032,6 +1052,8 @@
         emergencyFundAccountIds: emergencyFundAccountIds,
         investmentAccountIds: investmentAccountIds,
         liabilityAccountIds: liabilityAccountIds,
+        enableInvestmentAutoReconcile: document.getElementById('enableInvestmentAutoReconcile').checked,
+        investmentReconcileMinDrift: parseFloat(document.getElementById('investmentReconcileMinDrift').value) || 0,
         emailSections: {
           balances: document.getElementById('emailSectionBalances').checked,
           transactions: document.getElementById('emailSectionTransactions').checked,

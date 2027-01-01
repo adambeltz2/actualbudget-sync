@@ -85,6 +85,23 @@ async function syncAndReport({ isStartup = false } = {}) {
       : accountSyncErrors.length === 1 ? `${accountSyncErrors[0].accountName}: ${accountSyncErrors[0].label}`
       : `${accountSyncErrors.length} accounts had sync issues: ${accountSyncErrors.map(e => e.accountName).join(', ')}.`;
 
+    // Opt-in: SimpleFIN/etc. report an investment account's real balance on
+    // every sync, but Actual never turns that into a transaction, so the
+    // ledger balance this app reads everywhere can silently drift from it.
+    // Skips any account that just failed its own bank sync above (stale
+    // balance_current) -- posting against a failed account's old data
+    // would encode the drift as "correct" instead of fixing it.
+    if (config.enableInvestmentAutoReconcile && (config.investmentAccountIds || []).length > 0) {
+      const failedAccountIds = new Set(accountSyncErrors.map(e => e.accountId));
+      const adjustments = await actualService.reconcileInvestmentBalances({
+        accounts, investmentAccountIds: config.investmentAccountIds,
+        minDriftDollars: config.investmentReconcileMinDrift ?? 1, failedAccountIds
+      });
+      for (const adj of adjustments) {
+        logger.info(`Investment balance reconciled: ${adj.accountName} ${adj.previousBalance} -> ${adj.newBalance} (${adj.adjustment >= 0 ? '+' : ''}${adj.adjustment})`);
+      }
+    }
+
     logger.info('Waiting 20 seconds for SimpleFIN data to process...');
     await new Promise(resolve => setTimeout(resolve, 20000));
 
