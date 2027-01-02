@@ -125,19 +125,20 @@ async function syncAndReport({ isStartup = false } = {}) {
       const includeBudget = config.emailSections?.budgetVsActual !== false;
       const includeTransactions = config.emailSections?.transactions !== false;
       const includeBalances = config.emailSections?.balances !== false;
-      const [budgetVsActual, uncategorizedTransactions, recentIncomeVsSpend] = await Promise.all([
+      const [budgetVsActual, uncategorizedTransactions, recentIncomeVsSpend, investmentStats] = await Promise.all([
         includeBudget ? actualService.getBudgetVsActual() : Promise.resolve([]),
         includeTransactions ? actualService.getUncategorizedTransactions() : Promise.resolve([]),
         // Fetched once at the longer (12-month) window — buildReportHtml
         // derives both the 3-month vertical list and the 12-month strip
         // from this same array, rather than two separate queries.
-        includeBalances ? actualService.getRecentIncomeVsSpend({ months: 12 }) : Promise.resolve([])
+        includeBalances ? actualService.getRecentIncomeVsSpend({ months: 12 }) : Promise.resolve([]),
+        includeBalances ? actualService.getInvestmentPerformance({ investmentAccountIds: config.investmentAccountIds || [] }) : Promise.resolve([])
       ]);
       const { subject, html } = buildReportHtml({
         accounts, accountBalances, accountMap, categoryMap, added, bankSyncIssue, accountSyncErrors,
         totalBalance, budgetVsActual, uncategorizedTransactions, recentIncomeVsSpend, publicUrl: config.publicUrl,
         sections: config.emailSections, liabilityAccountIds: config.liabilityAccountIds || [],
-        investmentAccountIds: config.investmentAccountIds || []
+        investmentAccountIds: config.investmentAccountIds || [], investmentStats
       });
       await sendReport(config, { subject, html });
       logger.info('Email report successfully dispatched.');

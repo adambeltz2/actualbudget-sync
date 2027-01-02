@@ -1105,6 +1105,27 @@ async function getMonthlyBalanceHistoryForAccounts(accountIds, { months = 6 } = 
   return monthlyFromDaily(dailyTrend);
 }
 
+// The email's basic "30/60/90 days, 1 year" Investments stat row -- each
+// window is trailing from today (the day the sync runs), not a calendar
+// month/year, same convention getDailyBalanceHistoryForDays already uses
+// elsewhere. One single 366-day reconstruction covers all four windows
+// (366 so the 365-days-ago index exists at i=0), rather than four separate
+// queries. net = today's balance minus the balance N days ago; same
+// contributions+market-movement-combined figure the dashboard's Balance
+// Trend already is, just for the investment-tagged slice specifically.
+async function getInvestmentPerformance({ investmentAccountIds = [] } = {}) {
+  if (investmentAccountIds.length === 0) return [];
+  const trend = await getDailyBalanceHistoryForDays(366, { accountIds: investmentAccountIds });
+  const current = trend[trend.length - 1].balance;
+  const netOverDays = (days) => current - trend[trend.length - 1 - days].balance;
+  return [
+    { label: '30 Days', net: netOverDays(30) },
+    { label: '60 Days', net: netOverDays(60) },
+    { label: '90 Days', net: netOverDays(90) },
+    { label: '1 Year', net: netOverDays(365) }
+  ];
+}
+
 async function getFinancialInsights({ months = 6, annualReturnRatePct = 7, investmentAccountIds = [] } = {}) {
   const [categoryTrends, monthlyBalances, investmentMonthlyBalances, budgetCalibration] = await Promise.all([
     getCategorySpendTrend({ months }),
@@ -1376,7 +1397,7 @@ module.exports = {
   getCategoryTemplateAmount, applyCategoryTemplate,
   testConnection,
   runBankSync, getBankSyncStatuses, shutdown, isReady, forceFullResync,
-  addTransactions, reconcileInvestmentBalances,
+  addTransactions, reconcileInvestmentBalances, getInvestmentPerformance,
   // Exported for unit testing (pure functions, no @actual-app/api calls).
   buildTransactionFilters, SORT_ORDERS, summarizeBudgetCategory, groupBudgetCategoriesByParent, resolvePayeeNames, monthDateRange, monthsInRange, classifyMetricTransactions,
   isCorruptedCacheError, purgeLocalCache, buildCategoryGroupMap, ageInMonths

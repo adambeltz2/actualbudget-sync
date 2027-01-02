@@ -252,6 +252,29 @@ describe('buildReportHtml', () => {
     assert.match(html, /Investments:[\s\S]*?\$1,250\.50/);
   });
 
+  test('no Investments stat row when investmentStats is empty (no Investment accounts tagged)', () => {
+    const { html } = buildReportHtml({ accounts, accountBalances, accountMap, added: [], bankSyncIssue: null, totalBalance: 1208.50 });
+    assert.doesNotMatch(html, />Investments</);
+  });
+
+  test('Investments stat row renders all four windows with the right sign/color', () => {
+    const investmentStats = [
+      { label: '30 Days', net: 2960.42 },
+      { label: '60 Days', net: -1934.82 },
+      { label: '90 Days', net: 6115.04 },
+      { label: '1 Year', net: 16124 }
+    ];
+    const { html } = buildReportHtml({
+      accounts, accountBalances, accountMap, added: [], bankSyncIssue: null,
+      totalBalance: 1208.50, investmentAccountIds: ['acc-1'], investmentStats
+    });
+    assert.match(html, />Investments</);
+    assert.match(html, /30 Days[\s\S]{0,200}\+\$2,960\.42/);
+    assert.match(html, /60 Days[\s\S]{0,200}-\$1,934\.82/);
+    assert.match(html, /90 Days[\s\S]{0,200}\+\$6,115\.04/);
+    assert.match(html, /1 Year[\s\S]{0,200}\+\$16,124\.00/);
+  });
+
   test('Income vs Spend chart renders a bar per month and omits when there is no data', () => {
     const recentIncomeVsSpend = [
       { month: '2026-07', income: 5000, spend: 4000, net: 1000 },
