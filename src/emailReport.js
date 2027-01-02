@@ -310,6 +310,23 @@ function renderIncomeVsSpend12MoStrip(months) {
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${bars}</tr></table>`;
 }
 
+// Deliberately basic (per explicit direction, after an earlier mockup with
+// bars/strips read as too busy): one row, four plain stat columns -- no
+// chart, just the net change in the combined tagged-Investment balance
+// over each trailing window, colored green/coral by sign same as every
+// other net figure in this email.
+function renderInvestmentStats(stats) {
+  const cols = stats.map(s => {
+    const color = s.net >= 0 ? ACCENT : CORAL;
+    const sign = s.net >= 0 ? '+' : '-';
+    return `<td style="text-align:center; padding:10px 4px;">
+      <div style="font-size:10.5px; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; color:${MUTED}; margin-bottom:5px;">${s.label}</div>
+      <div style="font-size:15px; font-weight:800; color:${color}; font-family:'Sora',sans-serif;">${sign}${formatCurrency(Math.abs(s.net))}</div>
+    </td>`;
+  }).join('<td style="width:1px; background:#F0EFEB;">&nbsp;</td>');
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${cols}</tr></table>`;
+}
+
 // Table row, not flexbox — space-between isn't reliably honored by every
 // mail client, which otherwise collapses the payee name and amount right
 // next to each other with no gap. Shared by New Transactions (grouped by
@@ -351,7 +368,7 @@ function computeBudgetTotalRow(budgetVsActual) {
 function buildReportHtml({
   accounts, accountBalances, accountMap, categoryMap = {}, added, bankSyncIssue, accountSyncErrors = [],
   totalBalance = 0, budgetVsActual = [], uncategorizedTransactions = [], publicUrl = '', sections = {}, liabilityAccountIds = [],
-  recentIncomeVsSpend = [], investmentAccountIds = []
+  recentIncomeVsSpend = [], investmentAccountIds = [], investmentStats = []
 }) {
   const includeBalances = sections.balances !== false;
   const includeTransactions = sections.transactions !== false;
@@ -395,6 +412,11 @@ function buildReportHtml({
           <td style="font-size:11px; color:${MUTED}; text-align:right;">Investments: <span style="font-weight:700; color:#33404A;">${formatCurrency(investmentBalance)}</span></td>
         </tr>
       </table>`;
+    }
+
+    if (investmentStats.length > 0) {
+      html += `<div style="font-size:11px; font-weight:700; letter-spacing:0.08em; text-transform:uppercase; color:${MUTED}; margin-bottom:8px;">Investments</div>
+        <div style="background:#F6F9F8; border-radius:10px; margin-bottom:24px;">${renderInvestmentStats(investmentStats)}</div>`;
     }
 
     if (recentIncomeVsSpend.length > 0) {
